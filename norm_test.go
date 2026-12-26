@@ -3,7 +3,9 @@ package main
 import (
 	"bytes"
 	"errors"
+	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -25,32 +27,31 @@ terms:
   Order:
     is: What a customer buys.
     banned: [case, покупка]
+    avoid: [basket]
     code: ["src/order.ts#Order", "src/order.ts#Order.close"]
+    lifecycle:
+      replay: pkg/a_test.go
+      start: { freeze: "off", status: active }
+      events:
+        freeze:
+          - { when: { status: active }, set: { freeze: "on", status: paused } }
+          - { set: { freeze: "on" } }
+        close:
+          - { when: { status: [active, paused] }, set: { status: closed } }
   Item:
     is: One product in it.
     links:
       belongs to: { to: Order, count: "1" }
-lifecycles:
-  Order status:
-    about: [Order]
-    start: { freeze: "off", status: active }
-    events:
-      freeze:
-        - { when: { status: active }, set: { freeze: "on", status: paused } }
-        - { set: { freeze: "on" } }
-      close:
-        - { when: { status: [active, paused] }, set: { status: closed } }
-    never:
-      ORD-1: [{ freeze: "on", status: active }]
-invariants:
+rules:
   ORD-1:
+    text: While sales are frozen, no order is active.
     about: [Order, Item]
+    never: { Order: { freeze: "on", status: active } }
 `
 
-// goodTest names the rule and the lifecycle.
-const goodTest = "// ORD-1\ntransitions(\"Order status\")"
+const goodTest = "// ORD-1\n"
 
-const goodDoc = "- ORD-1. A closed order takes no new item.\n" +
+const goodDoc = "A freeze pauses orders (ORD-1).\n" +
 	"- API-1. A rule of another part of the project.\n" +
 	"In any case, an order closes. In code it is `case`.\n" +
 	"```\ncase 1\n```\n" +
@@ -145,12 +146,12 @@ func runNorm(t *testing.T, norm, doc, test string, args ...string) (string, erro
 
 func TestCheckAcceptsAConsistentNorm(t *testing.T) {
 	out, err := runNorm(t, good, goodDoc, goodTest, "check")
-	if err != nil || out != "ok: 2 terms, 1 lifecycles, 1 invariants\n" {
+	if err != nil || out != "ok: 2 terms, 1 rules\n" {
 		t.Fatalf("err %v, out:\n%s", err, out)
 	}
 }
 
-const lifecycleProblem = `lifecycle "Order status": `
+const lifecycleProblem = `term "Order": lifecycle: `
 
 func TestCheckReportsExactlyTheBrokenPart(t *testing.T) {
 	for name, c := range map[string]struct{ old, new, doc, test, want string }{
@@ -161,52 +162,57 @@ func TestCheckReportsExactlyTheBrokenPart(t *testing.T) {
 		"terms differ by case":        {old: "  Item:\n", new: "  order: { is: Twin. }\n  Item:\n", want: `term "order": differs from "Order" only by case`},
 		"banned word is a term":       {old: "terms:\n", new: "terms:\n  Case: { is: A twin. }\n", want: `term "Order": banned word "case" already belongs to "Case"`},
 		"word banned by two terms":    {old: "is: One product in it.", new: "is: One product in it.\n    banned: [case]", want: `term "Order": banned word "case" already belongs to "Item"`},
-		"broken rule":                 {old: "      close:\n", new: "      restart: [{ set: { status: active } }]\n      close:\n", want: lifecycleProblem + `ORD-1 breaks: (freeze: off, status: active) → freeze → restart → (freeze: on, status: active)`},
-		"rule broken at the start":    {old: "start: { freeze: \"off\"", new: "start: { freeze: [\"off\", \"on\"]", want: lifecycleProblem + `ORD-1 breaks: (freeze: on, status: active) → (freeze: on, status: active)`},
-		"case that never applies":     {old: "      close:\n", new: "      close:\n        - { when: { freeze: \"on\", status: active }, set: { status: closed } }\n", want: lifecycleProblem + `event "close", case 1 never applies`},
+		"broken rule":                 {old: "        close:\n", new: "        restart: [{ set: { status: active } }]\n        close:\n", want: `rule ORD-1 breaks: (freeze: off, status: active) → freeze → restart → (freeze: on, status: active)`},
+		"rule broken at the start":    {old: "start: { freeze: \"off\"", new: "start: { freeze: [\"off\", \"on\"]", want: `rule ORD-1 breaks: (freeze: on, status: active) → (freeze: on, status: active)`},
+		"case that never applies":     {old: "        close:\n", new: "        close:\n          - { when: { freeze: \"on\", status: active }, set: { status: closed } }\n", want: lifecycleProblem + `event "close", case 1 never applies`},
 		"mistyped value":              {old: "[active, paused]", new: "[active, pused]", want: lifecycleProblem + `event "close", case 1: "status" is never "pused"`},
-		"mistyped value in never":     {old: "ORD-1: [{ freeze: \"on\"", new: "ORD-1: [{ freeze: \"yes\"", want: lifecycleProblem + `never ORD-1: "freeze" is never "yes"`},
+		"mistyped value in never":     {old: "never: { Order: { freeze: \"on\"", new: "never: { Order: { freeze: \"yes\"", want: `rule ORD-1: never: "freeze" is never "yes"`},
 		"unknown variable":            {old: "- { when: { status: [", new: "- { when: { mod: [", want: lifecycleProblem + `event "close", case 1: unknown variable "mod"`},
 		"variable without a start":    {old: "set: { status: closed }", new: "set: { status: closed, by: you }", want: lifecycleProblem + `event "close", case 1: sets "by", which has no start value`},
 		"case without an effect":      {old: ", set: { status: closed }", new: "", want: lifecycleProblem + `event "close", case 1: sets nothing`},
-		"value left out":              {old: "set: { status: closed }", new: "set: { status: }", want: lifecycleProblem + `event "close", case 1: sets "status" to no value`},
-		"start value left out":        {old: "start: { freeze: \"off\"", new: "start: { x: , freeze: \"off\"", want: lifecycleProblem + `start: "x" has no value`},
 		"blank start value":           {old: "start: { freeze: \"off\"", new: "start: { x: \"\", freeze: \"off\"", want: lifecycleProblem + `start: "x" has no value`},
-		"no start":                    {old: "    start: { freeze: \"off\", status: active }\n", new: "", want: lifecycleProblem + "no start"},
-		"never without a condition":   {old: "[{ freeze: \"on\", status: active }]", new: "[]", want: lifecycleProblem + "never ORD-1: no condition"},
-		"never with an empty one":     {old: "[{ freeze: \"on\", status: active }]", new: "[{}]", want: lifecycleProblem + "never ORD-1: empty condition"},
+		"no start":                    {old: "start: { freeze: \"off\", status: active }", new: "start: {}", want: lifecycleProblem + "no start"},
+		"never with no term":          {old: "{ Order: { freeze: \"on\", status: active } }", new: "{}", want: "rule ORD-1: never names 0 terms, want one"},
+		"never without a condition":   {old: "{ freeze: \"on\", status: active } }\n", new: "{} }\n", want: "rule ORD-1: never: empty condition"},
+		"never of two terms":          {old: "status: active } }\n", new: "status: active }, Item: { a: b } }\n", want: "rule ORD-1: never names 2 terms, want one"},
+		"never without a lifecycle":   {old: "never: { Order:", new: "never: { Item:", want: `rule ORD-1: never names "Item", which has no lifecycle`},
+		"never outside about":         {old: "about: [Order, Item]", new: "about: [Item]", want: `rule ORD-1: never names "Order", but about does not`},
+		"empty when":                  {old: "- { set: { freeze: \"on\" } }", new: "- { when: {}, set: { freeze: \"on\" } }", want: lifecycleProblem + `event "freeze", case 2: empty condition`},
 		"empty list of values":        {old: "[active, paused]", new: "[]", want: lifecycleProblem + `event "close", case 1: "status" has no value`},
-		"never of an unknown rule":    {old: "      ORD-1: [{", new: "      ORD-7: [{", want: lifecycleProblem + "never names unknown invariant ORD-7"},
-		"lifecycle about no term":     {old: "about: [Order]", new: "about: []", want: lifecycleProblem + "about no term"},
-		"lifecycle about an unknown":  {old: "about: [Order]", new: "about: [Run]", want: lifecycleProblem + `about unknown term "Run"`},
-		"banned word in an event":     {old: "      close:\n", new: "      close case:\n", want: lifecycleProblem + `"close case": "case" is banned, use "Order"`},
+		"banned word in an event":     {old: "        close:\n", new: "        close case:\n", want: lifecycleProblem + `"close case": "case" is banned, use "Order"`},
 		"banned word in a value":      {old: "set: { status: closed }", new: "set: { status: closed case }", want: lifecycleProblem + `"closed case": "case" is banned, use "Order"`},
-		"no events":                   {old: good[strings.Index(good, "    events:"):strings.Index(good, "invariants:")], new: "", want: lifecycleProblem + "no events"},
-		"event without cases":         {old: "      close:\n", new: "      open: []\n      close:\n", want: lifecycleProblem + `event "open" has no cases`},
-		"empty reason":                {old: "    about: [Order]\n", new: "    about: [Order]\n    untested: \" \"\n", test: "// ORD-1 \"Order status'", want: lifecycleProblem + "no test names it"},
-		"lifecycle without a test":    {test: "// ORD-1, Order status", want: lifecycleProblem + "no test names it"},
-		"stale untested lifecycle":    {old: "    about: [Order]\n", new: "    about: [Order]\n    untested: Later.\n", want: lifecycleProblem + "marked untested, but a test names it"},
-		"invariant about no term":     {old: "about: [Order, Item]", new: "about: []", want: "invariant ORD-1: about no term"},
-		"invariant about an unknown":  {old: "about: [Order, Item]", new: "about: [Run]", want: `invariant ORD-1: about unknown term "Run"`},
-		"rule without a document":     {doc: "In any case, nothing.", want: "invariant ORD-1: no document states it"},
-		"rule stated twice":           {doc: goodDoc + "- ORD-1. Another text.", want: "docs/a.md:8: states ORD-1 again, first at docs/a.md:1"},
-		"rule not in the norm":        {doc: goodDoc + "- ORD-2. A new rule.", want: "docs/a.md:8: rule ORD-2 is not in the norm"},
+		"no events":                   {old: good[strings.Index(good, "      events:"):strings.Index(good, "  Item:")], new: "", want: lifecycleProblem + "no events"},
+		"event without cases":         {old: "        close:\n", new: "        open: []\n        close:\n", want: lifecycleProblem + `event "open" has no cases`},
+		"empty reason":                {old: "replay: pkg/a_test.go", new: "untested: \" \"", want: lifecycleProblem + "no replay test"},
+		"lifecycle without a replay":  {old: "      replay: pkg/a_test.go\n", new: "", want: lifecycleProblem + "no replay test"},
+		"stale untested lifecycle":    {old: "    lifecycle:\n", new: "    lifecycle:\n      untested: Later.\n", want: lifecycleProblem + "marked untested, but has a replay test"},
+		"replay outside the tests":    {old: "pkg/a_test.go", new: "docs/a.md", want: lifecycleProblem + `replay "docs/a.md" is not one of the tests`},
+		"avoided word is banned":      {old: "avoid: [basket]", new: "avoid: [Case]", want: `term "Order": avoid "Case" is its own name or banned word`},
+		"empty word to avoid":         {old: "avoid: [basket]", new: "avoid: [\" \"]", want: `term "Order": empty word to avoid`},
+		"rule about no term":          {old: "    about: [Order, Item]\n    never: { Order: { freeze: \"on\", status: active } }\n", new: "", want: "rule ORD-1: about no term"},
+		"rule about an unknown":       {old: "about: [Order, Item]", new: "about: [Order, Run]", want: `rule ORD-1: about unknown term "Run"`},
+		"rule without a text":         {old: "text: While sales are frozen, no order is active.", new: "text: \" \"", want: "rule ORD-1: no text"},
+		"malformed rule ID":           {old: "rules:\n", new: "rules:\n  freeze: { text: Text., about: [Order], untested: Later. }\n", want: `rule "freeze": ID must look like ABC-1`},
+		"rule names an unknown one":   {old: "While sales are frozen", new: "Unlike ORD-7, while sales are frozen", want: "rule ORD-1: names unknown rule ORD-7"},
+		"banned word in a rule":       {old: "no order is active.", new: "no case is active.", want: `rule ORD-1: "case" is banned, use "Order"`},
+		"text copied to a document":   {doc: goodDoc + "- ORD-1. While sales are frozen, no order is active.", want: "docs/a.md:8: states ORD-1, whose text is in the norm"},
+		"document names an old rule":  {doc: goodDoc + "See ORD-9.", want: "docs/a.md:8: names unknown rule ORD-9"},
 		"unknown code":                {old: "#Order.close", new: "#Order.shut", want: `term "Order": no code src/order.ts#Order.shut`},
 		"code without a name":         {old: "#Order.close", new: "", want: `term "Order": no code src/order.ts`},
-		"exception for a free word":   {old: "word: case, phrase: in any case", new: "word: run, phrase: in any run", doc: "- ORD-1. Text.", want: `except 1: no term bans "run"`},
-		"exception without a reason":  {old: "because: Plain English.", new: "", doc: "- ORD-1. Text.", want: "except 1: no because"},
-		"exception for everything":    {old: "phrase: in any case, ", new: "", doc: "- ORD-1. Text.", want: "except 1: needs in or phrase"},
-		"exception with a bad glob":   {old: "phrase: in any case", new: "in: \"[\"", doc: "- ORD-1. Text.", want: `except 1: bad glob "["`},
-		"phrase without the word":     {old: "in any case", new: "in any way", doc: "- ORD-1. Text.", want: `except 1: phrase "in any way" does not contain "case"`},
-		"unused exception":            {doc: "- ORD-1. Text.", want: `except "case" (in "", phrase "in any case"): allows nothing, remove it`},
+		"exception for a free word":   {old: "word: case, phrase: in any case", new: "word: run, phrase: in any run", doc: "Text.", want: `except 1: no term bans "run"`},
+		"exception without a reason":  {old: "because: Plain English.", new: "", doc: "Text.", want: "except 1: no because"},
+		"exception for everything":    {old: "phrase: in any case, ", new: "", doc: "Text.", want: "except 1: needs in or phrase"},
+		"exception with a bad glob":   {old: "phrase: in any case", new: "in: \"[\"", doc: "Text.", want: `except 1: bad glob "["`},
+		"phrase without the word":     {old: "in any case", new: "in any way", doc: "Text.", want: `except 1: phrase "in any way" does not contain "case"`},
+		"unused exception":            {doc: "Text.", want: `except "case" (in "", phrase "in any case"): allows nothing, remove it`},
 		"word next to its exception":  {doc: goodDoc + "In any case the case closes.", want: `docs/a.md:8: "case" is banned, use "Order"`},
 		"banned word in a definition": {old: "One product in it.", new: "One product of a case.", want: `term "Item": "case" is banned, use "Order"`},
 		"banned word in a document":   {doc: goodDoc + "The Cases close.", want: `docs/a.md:8: "case" is banned, use "Order"`},
 		"banned Cyrillic word":        {doc: goodDoc + "Это покупка.", want: `docs/a.md:8: "покупка" is banned, use "Order"`},
-		"invariant without a test":    {test: "'Order status'", want: "invariant ORD-1: no test names it"},
-		"test names a removed rule":   {test: goodTest + "\n// ORD-9", want: "pkg/a_test.go:3: names unknown invariant ORD-9"},
-		"a longer ID is another rule": {test: goodTest + "\n// ORD-1.2", want: "pkg/a_test.go:3: names unknown invariant ORD-1.2"},
-		"stale untested mark":         {old: "    about: [Order, Item]", new: "    untested: Too slow.\n    about: [Order, Item]", want: "invariant ORD-1: marked untested, but a test names it"},
+		"rule without a test":         {test: "// nothing", want: "rule ORD-1: no test names it"},
+		"test names a removed rule":   {test: goodTest + "\n// ORD-9", want: "pkg/a_test.go:3: names unknown rule ORD-9"},
+		"a longer ID is another rule": {test: goodTest + "\n// ORD-1.2", want: "pkg/a_test.go:3: names unknown rule ORD-1.2"},
+		"stale untested mark":         {old: "    about: [Order, Item]", new: "    untested: Too slow.\n    about: [Order, Item]", want: "rule ORD-1: marked untested, but a test names it"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			if c.old != "" && !strings.Contains(good, c.old) {
@@ -230,7 +236,7 @@ func TestCheckReportsExactlyTheBrokenPart(t *testing.T) {
 
 func TestCheckAcceptsAnUntestedRuleWithAReason(t *testing.T) {
 	norm := good + "    untested: Too slow.\n"
-	if out, err := runNorm(t, norm, goodDoc, "`Order status`", "check"); err != nil {
+	if out, err := runNorm(t, norm, goodDoc, "// nothing", "check"); err != nil {
 		t.Fatalf("err %v, out:\n%s", err, out)
 	}
 }
@@ -239,7 +245,10 @@ func TestCheckRefusesAFileItCannotTrust(t *testing.T) {
 	for name, c := range map[string]struct{ old, new, want string }{
 		"unknown key":           {"banned:", "baned:", "baned"},
 		"repeated term":         {"  Item:\n", "  Order: { is: Twin. }\n  Item:\n", "Order"},
-		"empty when":            {"- { set: { freeze: \"on\" } }", "- { when: , set: { freeze: \"on\" } }", "when is empty"},
+		"blank condition":       {"- { set: { freeze: \"on\" } }", "- { when: , set: { freeze: \"on\" } }", "rms → Order → lifecycle → events → freeze → item 2 → when has no value"},
+		"blank value":           {"set: { status: closed }", "set: { status: }", "set → status has no value"},
+		"blank never":           {"never: { Order: { freeze: \"on\", status: active } }", "never:", "rules → ORD-1 → never has no value"},
+		"blank banned word":     {"[case, покупка]", "[case, ]\n    x:", "x has no value"},
 		"number in a list":      {"status: [active, paused]", "status: [active, 1.10]", "value 1.1 is not text"},
 		"number in set":         {"set: { status: closed }", "set: { status: 1.10 }", "value 1.1 is not text"},
 		"repeated variable":     {"set: { status: closed }", "set: { status: closed, status: active }", "status"},
@@ -264,22 +273,23 @@ What a customer buys.
 
 Never call it: case, покупка
 
+Wrong for it, right for something else: basket
+
 ## Links
 
 - Item belongs to Order (1)
 
-## Lifecycle: Order status
+## Lifecycle
 
 At the start, freeze is off and status is active. An event changes nothing when none of its cases fits; the first that fits applies.
 
 - close: when status is active or paused → status: closed
 - freeze: when status is active → freeze: on, status: paused
 - freeze: always → freeze: on
-- never (ORD-1): freeze is on and status is active
 
 ## Must hold
 
-- ORD-1. A closed order takes no new item.
+- ORD-1. While sales are frozen, no order is active. (never Order: freeze is on and status is active)
 
 ## Code
 
@@ -295,9 +305,127 @@ At the start, freeze is off and status is active. An event changes nothing when 
 	}
 }
 
-func TestContextNamesTheRightTermForABannedWord(t *testing.T) {
-	_, err := runNorm(t, good, goodDoc, "", "context", "Case")
-	if err == nil || err.Error() != `"Case" is banned, use "Order"` {
+func TestContextGivesARuleAndItsTerms(t *testing.T) {
+	out, err := runNorm(t, good, goodDoc, "", "context", "ord-1")
+	want := `# ORD-1
+
+While sales are frozen, no order is active. (never Order: freeze is on and status is active)
+
+## About
+
+- Order: What a customer buys.
+- Item: One product in it.
+`
+	if err != nil || out != want {
+		t.Fatalf("err %v, out:\n%s", err, out)
+	}
+}
+
+func TestContextNamesTheLikelyTermForAnotherWord(t *testing.T) {
+	for word, want := range map[string]string{
+		"Case":    `"Case" is banned, use "Order"`,
+		"orders":  `unknown term "orders", perhaps Order`,
+		"Odrer":   `unknown term "Odrer", perhaps Order`,
+		"ite":     `unknown term "ite", perhaps Item`,
+		"Basket":  `unknown term "Basket", perhaps Order`,
+		"Invoice": `unknown term "Invoice"`,
+	} {
+		if _, err := runNorm(t, good, goodDoc, "", "context", word); err == nil || err.Error() != want {
+			t.Errorf("want %s, got %v", want, err)
+		}
+	}
+}
+
+func gitIn(t *testing.T, root string, args ...string) {
+	t.Helper()
+	args = append([]string{"-C", root, "-c", "user.name=x", "-c", "user.email=x@x.test", "-c", "commit.gpgsign=false"}, args...)
+	if out, err := exec.Command("git", args...).CombinedOutput(); err != nil {
+		t.Fatalf("git %v: %v\n%s", args, err, out)
+	}
+}
+
+func write(t *testing.T, root, name, text string) {
+	t.Helper()
+	if err := os.WriteFile(filepath.Join(root, name), []byte(text), 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestCheckSinceSeesOnlyTheWordsOfChangedLines(t *testing.T) {
+	old := append(slices.Clone(goodCode), symbol{file: "src/n.ts", descriptor: "oldCase().", line: 1}, symbol{file: "src/n.ts", descriptor: "f().", comment: "Closes a\ncase.", line: 20})
+	root := project(t, good, goodDoc+"An old case.\nThe end.\n", goodTest, old)
+	write(t, root, "src/n.ts", strings.Repeat("\n", 30))
+	write(t, root, "docs/старый b.md", "An old case.\n")
+	gitIn(t, root, "init", "-q", "-b", "main")
+	gitIn(t, root, "add", ".")
+	gitIn(t, root, "commit", "-qm", "old")
+	gitIn(t, root, "switch", "-qc", "feature")
+
+	check := func(want ...string) {
+		t.Helper()
+		writeIndex(t, filepath.Join(root, "code.scip"), old)
+		out, err := runIn(root, "check", "-since", "main")
+		if len(want) == 0 {
+			if err != nil {
+				t.Fatalf("err %v, out:\n%s", err, out)
+			}
+			return
+		}
+		if !errors.Is(err, errProblems) || out != strings.Join(want, "\n")+fmt.Sprintf("\n%d problems\n", len(want)) {
+			t.Fatalf("err %v, want %q, out:\n%s", err, want, out)
+		}
+	}
+	const use = `"case" is banned, use "Order"`
+
+	check()
+	if out, err := runIn(root, "check"); !errors.Is(err, errProblems) || !strings.HasSuffix(out, "4 problems\n") {
+		t.Fatalf("without -since, old words count: err %v, out:\n%s", err, out)
+	}
+
+	// A line that looks like a diff header, a committed line, a file without a last line break, a
+	// name with a space and a new file. The old case.md line 8 only moves to line 9.
+	write(t, root, "docs/a.md", "++ b/docs/x.md case\n"+goodDoc+"An old case.\nThe end of a case.")
+	gitIn(t, root, "commit", "-qam", "new")
+	write(t, root, "docs/старый b.md", "An old case.\nA new case.\n")
+	write(t, root, "docs/new.md", "A case.\n")
+	check("docs/a.md:1: "+use, "docs/a.md:10: "+use, "docs/new.md:1: "+use, "docs/старый b.md:2: "+use)
+
+	// Main moves on: its lines are not lines of the branch.
+	gitIn(t, root, "stash", "-qu")
+	gitIn(t, root, "switch", "-q", "main")
+	write(t, root, "docs/старый b.md", "Main has no word.\n")
+	gitIn(t, root, "commit", "-qam", "main")
+	gitIn(t, root, "switch", "-q", "feature")
+	check("docs/a.md:1: "+use, "docs/a.md:10: "+use)
+
+	// In the code, a name counts by its line and a comment by the lines above the name.
+	gitIn(t, root, "checkout", "-q", "main", "--", "docs/a.md")
+	write(t, root, "src/n.ts", strings.Repeat("\n", 18)+"// case\n"+strings.Repeat("\n", 11))
+	check("src/n.ts:21: comment of f: " + use)
+	write(t, root, "src/n.ts", "\nchanged\n"+strings.Repeat("\n", 28))
+	check("src/n.ts:2: name oldCase: " + use)
+}
+
+func TestCheckSinceReportsOtherProblemsOnOldLines(t *testing.T) {
+	root := project(t, good, goodDoc+"See ORD-9.\n", goodTest, goodCode)
+	gitIn(t, root, "init", "-q", "-b", "main")
+	gitIn(t, root, "add", ".")
+	gitIn(t, root, "commit", "-qm", "old")
+	out, err := runIn(root, "check", "-since", "main")
+	if !errors.Is(err, errProblems) || out != "docs/a.md:8: names unknown rule ORD-9\n1 problems\n" {
+		t.Fatalf("err %v, out:\n%s", err, out)
+	}
+}
+
+func TestCheckSinceFailsWithoutTheRevision(t *testing.T) {
+	root := project(t, good, goodDoc, goodTest, goodCode)
+	if _, err := runIn(root, "check", "-since", "main"); err == nil || errors.Is(err, errProblems) {
+		t.Fatalf("no repository: got %v", err)
+	}
+	gitIn(t, root, "init", "-q", "-b", "main")
+	gitIn(t, root, "add", ".")
+	gitIn(t, root, "commit", "-qm", "old")
+	if _, err := runIn(root, "check", "-since", "nowhere"); err == nil || errors.Is(err, errProblems) || !strings.Contains(err.Error(), "nowhere") {
 		t.Fatalf("got %v", err)
 	}
 }
@@ -382,7 +510,7 @@ func TestCheckRefusesAStaleIndex(t *testing.T) {
 }
 
 func TestTransitionsListEveryEventInEveryReachableState(t *testing.T) {
-	out, err := runNorm(t, good, goodDoc, goodTest, "transitions", "Order status")
+	out, err := runNorm(t, good, goodDoc, goodTest, "transitions", "order")
 	want := `[
 {"from":{"freeze":"off","status":"active"},"event":"close","to":{"freeze":"off","status":"closed"}},
 {"from":{"freeze":"off","status":"active"},"event":"freeze","to":{"freeze":"on","status":"paused"}},
@@ -400,16 +528,17 @@ func TestTransitionsListEveryEventInEveryReachableState(t *testing.T) {
 
 // A broken rule must not stop the replay: the table describes the code as it is.
 func TestTransitionsWorkWhileARuleIsBroken(t *testing.T) {
-	norm := strings.Replace(good, "[{ freeze: \"on\", status: active }]", "[{ status: active }]", 1)
-	if out, err := runNorm(t, norm, goodDoc, goodTest, "transitions", "Order status"); err != nil || !strings.HasPrefix(out, "[{") {
+	norm := strings.Replace(good, "Order: { freeze: \"on\", status: active }", "Order: { status: active }", 1)
+	if out, err := runNorm(t, norm, goodDoc, goodTest, "transitions", "order"); err != nil || !strings.HasPrefix(out, "[{") {
 		t.Fatalf("err %v, out:\n%s", err, out)
 	}
 }
 
 func TestTransitionsRefuseAnUnusableLifecycle(t *testing.T) {
 	for name, c := range map[string]struct{ norm, lifecycle, want string }{
-		"unknown name":   {good, "order", `unknown lifecycle "order"`},
-		"mistyped value": {strings.Replace(good, "[active, paused]", "[active, pused]", 1), "Order status", `"status" is never "pused"`},
+		"unknown name":   {good, "Cart", `unknown term "Cart"`},
+		"no lifecycle":   {good, "Item", `term "Item" has no lifecycle`},
+		"mistyped value": {strings.Replace(good, "[active, paused]", "[active, pused]", 1), "Order", `"status" is never "pused"`},
 	} {
 		t.Run(name, func(t *testing.T) {
 			out, err := runNorm(t, c.norm, goodDoc, goodTest, "transitions", c.lifecycle)
@@ -430,17 +559,17 @@ func TestABrokenRuleComesWithAShortestPath(t *testing.T) {
 			"c": {{When: Condition{"n": {"2"}}, Set: State{"n": "bad"}}},
 			"z": {{When: Condition{"n": {"1"}}, Set: State{"n": "bad"}}},
 		},
-		Never: map[string][]Condition{"X-1": {{"n": {"bad"}}}},
 	}
-	if got := l.check(); len(got) != 1 || got[0] != "X-1 breaks: (n: 0) → a → z → (n: bad)" {
-		t.Fatalf("got %q", got)
+	found, problems := l.check()
+	if got := found.pathTo(Condition{"n": {"bad"}}); len(problems) != 0 || got != "(n: 0) → a → z → (n: bad)" {
+		t.Fatalf("got %q, problems %q", got, problems)
 	}
 }
 
-func TestCheckAcceptsANormWithoutInvariants(t *testing.T) {
-	norm, _, _ := strings.Cut(good, "    never:")
-	out, err := runNorm(t, norm, goodDoc, "\"Order status\" utf-8", "check")
-	if err != nil || out != "ok: 2 terms, 1 lifecycles, 0 invariants\n" {
+func TestCheckAcceptsANormWithoutRules(t *testing.T) {
+	norm, _, _ := strings.Cut(good, "rules:")
+	out, err := runNorm(t, norm, goodDoc, "// utf-8", "check")
+	if err != nil || out != "ok: 2 terms, 0 rules\n" {
 		t.Fatalf("err %v, out:\n%s", err, out)
 	}
 }
@@ -466,7 +595,7 @@ func TestATooLargeLifecycleIsAProblem(t *testing.T) {
 		"more than 10000 start states, make it smaller": {Start: start, Events: events},
 		"more than 10000 states, make it smaller":       {Start: one, Events: events},
 	} {
-		if got := l.check(); len(got) != 1 || got[0] != want {
+		if _, got := l.check(); len(got) != 1 || got[0] != want {
 			t.Fatalf("want %q, got %q", want, got)
 		}
 	}

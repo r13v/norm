@@ -8,10 +8,9 @@ import (
 	"strings"
 )
 
-// Context renders the part of the norm around one term: its definition, links both ways, lifecycles,
-// the rules about it with their texts from the documents, its code and the definitions of its
-// neighbors. index is nil when the norm names no index.
-func Context(norm Norm, rules map[string]string, index *Index, name string) string {
+// Context renders the part of the norm around one term: its definition, links both ways, lifecycle,
+// the rules about it, its code and the definitions of its neighbors. index is nil when the norm names no index.
+func Context(norm Norm, index *Index, name string) string {
 	t := norm.Terms[name]
 	neighbors := map[string]bool{}
 
@@ -19,6 +18,10 @@ func Context(norm Norm, rules map[string]string, index *Index, name string) stri
 	fmt.Fprintf(&b, "# %s\n\n%s\n", name, strings.TrimSpace(t.Is))
 	if len(t.Banned) > 0 {
 		fmt.Fprintf(&b, "\nNever call it: %s\n", strings.Join(t.Banned, ", "))
+	}
+
+	if len(t.Avoid) > 0 {
+		fmt.Fprintf(&b, "\nWrong for it, right for something else: %s\n", strings.Join(t.Avoid, ", "))
 	}
 
 	var links []string
@@ -36,29 +39,18 @@ func Context(norm Norm, rules map[string]string, index *Index, name string) stri
 		fmt.Fprintf(&b, "\n## Links\n\n%s", strings.Join(links, ""))
 	}
 
-	for _, lifecycle := range sortedKeys(norm.Lifecycles) {
-		l := norm.Lifecycles[lifecycle]
-		if !slices.Contains(l.About, name) {
-			continue
-		}
-		fmt.Fprintf(&b, "\n## Lifecycle: %s\n\n%s", lifecycle, lifecycleText(l))
-		for _, term := range l.About {
-			neighbors[term] = true
-		}
+	if t.Lifecycle != nil {
+		fmt.Fprintf(&b, "\n## Lifecycle\n\n%s", lifecycleText(*t.Lifecycle))
 	}
 
 	var about []string
-	for _, id := range sortedKeys(norm.Invariants) {
-		inv := norm.Invariants[id]
-		if !slices.Contains(inv.About, name) {
+	for _, id := range sortedKeys(norm.Rules) {
+		rule := norm.Rules[id]
+		if !slices.Contains(rule.About, name) {
 			continue
 		}
-		rule := fmt.Sprintf("- %s. %s", id, rules[id])
-		if inv.Untested != "" {
-			rule += " (untested: " + strings.TrimSpace(inv.Untested) + ")"
-		}
-		about = append(about, rule+"\n")
-		for _, term := range inv.About {
+		about = append(about, fmt.Sprintf("- %s. %s\n", id, ruleText(rule)))
+		for _, term := range rule.About {
 			neighbors[term] = true
 		}
 	}
@@ -75,10 +67,35 @@ func Context(norm Norm, rules map[string]string, index *Index, name string) stri
 
 	delete(neighbors, name)
 	if len(neighbors) > 0 {
-		b.WriteString("\n## Neighbors\n\n")
-		for _, term := range sortedKeys(neighbors) {
-			fmt.Fprintf(&b, "- %s: %s\n", term, strings.TrimSpace(norm.Terms[term].Is))
-		}
+		fmt.Fprintf(&b, "\n## Neighbors\n\n%s", definitions(norm, sortedKeys(neighbors)))
+	}
+
+	return b.String()
+}
+
+// RuleContext renders one rule and the definitions of its terms.
+func RuleContext(norm Norm, id string) string {
+	rule := norm.Rules[id]
+
+	return fmt.Sprintf("# %s\n\n%s\n\n## About\n\n%s", id, ruleText(rule), definitions(norm, rule.About))
+}
+
+func ruleText(rule Rule) string {
+	text := strings.TrimSpace(rule.Text)
+	for term, condition := range rule.Never {
+		text += fmt.Sprintf(" (never %s: %s)", term, condition)
+	}
+	if rule.Untested != "" {
+		text += " (untested: " + strings.TrimSpace(rule.Untested) + ")"
+	}
+
+	return text
+}
+
+func definitions(norm Norm, terms []string) string {
+	var b strings.Builder
+	for _, term := range terms {
+		fmt.Fprintf(&b, "- %s: %s\n", term, strings.TrimSpace(norm.Terms[term].Is))
 	}
 
 	return b.String()
@@ -125,11 +142,5 @@ func lifecycleText(l Lifecycle) string {
 			fmt.Fprintf(&b, "- %s: %s → %s\n", event, when, c.Set)
 		}
 	}
-	for _, id := range sortedKeys(l.Never) {
-		for _, c := range l.Never[id] {
-			fmt.Fprintf(&b, "- never (%s): %s\n", id, c)
-		}
-	}
-
 	return b.String()
 }

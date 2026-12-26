@@ -1,21 +1,103 @@
 # Norm
 
-Norm keeps the model of a project in one file, `norm.yaml`: the terms, their links and code, the lifecycles, and what each rule is about. It replaces `GLOSSARY.md`. The texts of the rules stay in the documents.
+Norm keeps what is true about a project in one file, `norm.yaml`: what its words mean, what must always hold, and how things change. It replaces a glossary that only people and models check.
 
-- `norm check` finds contradictions between the model, the documents, the tests and the code. It uses no LLM. Exit code: 0 clean, 1 problems, 2 the command could not run.
-- `norm context TERM` prints the part of the model around one term, for an agent: definition, links, lifecycles, rules, code and who uses it.
-- `norm transitions LIFECYCLE` prints every transition as JSON, for a test that replays them against the code.
+- `norm check` compares the file with the documents, the tests and the code. It uses no LLM. Exit code: 0 clean, 1 problems, 2 the command could not run.
+- `norm context TERM` prints all about one term, for an agent: definition, links, lifecycle, rules, code and who uses it. `norm context ORD-1` prints a rule and its terms.
+- `norm transitions TERM` prints the lifecycle of a term as JSON, for a test that replays it against the code.
 
-Install it with Go 1.27.5 or later:
+Take a binary from the [releases](https://github.com/r13v/norm/releases), or install it with mise or Go 1.27.5 or later:
 
+    mise use github:r13v/norm
     go install github.com/r13v/norm@latest
 
-## Format
+## Start small
+
+Terms and rules are enough for most projects:
 
 ```yaml
-docs: ["docs/*.md"]             # where rules are stated and banned words are searched
-tests: ["src/**/*.test.ts"]     # where rule IDs are searched
-index: [".norm/code.scip"]      # SCIP indexes, as paths from the folder of this file
+docs: ["docs/*.md"]
+tests: ["src/**/*.test.ts"]
+
+terms:
+  Order:
+    is: What one customer buys at once.
+    banned: [purchase]          # wrong everywhere: check reports it
+    avoid: [cart, invoice]      # wrong for an order, right for something else: only context shows it
+  Item:
+    is: One product in an order.
+    links:
+      belongs to: { to: Order, count: "1" }   # 1, 0..1, 0..n, 1..n
+
+rules:
+  ORD-1:
+    text: A closed order takes no new item.
+    about: [Order, Item]
+```
+
+A **rule** is one thing that must always hold. Its ID connects it with the tests: a test names `ORD-1`, for example in its title. `check` reports
+
+- a rule that no test names. When there is a reason, write `untested: the reason` in the rule;
+- a test or a document that names a rule which does not exist;
+- a document that states the rule again as `- ORD-1. …`: the text lives here, other places give the ID;
+- a banned word in the definitions, the rules, the documents and the code;
+- a link or a rule about an unknown term.
+
+### In a project with old documents
+
+A word that you ban today is in a hundred old lines. `norm check -since main` reports banned words only on the lines that changed since the branch left `main`, uncommitted ones and new files included. The rest of the check stays complete. It needs the Git history back to that point.
+
+## Lifecycle
+
+Some rules say that a state must never occur. Norm can find out whether it can. Give the term a **lifecycle**: its variables at the start, and what each event changes. Then say in the rule which state is forbidden:
+
+```yaml
+terms:
+  Order:
+    is: What one customer buys at once.
+    lifecycle:
+      start: { status: none, freeze: "off" }
+      events:
+        open:                                # the first case that fits applies
+          - { when: { status: none, freeze: "off" }, set: { status: active } }
+          - { when: { status: none }, set: { status: paused } }
+        freeze sales:
+          - { when: { status: active }, set: { status: paused, freeze: "on" } }
+          - { set: { freeze: "on" } }
+        resume:                              # no case fits: nothing changes
+          - { when: { status: paused }, set: { status: active } }
+
+rules:
+  ORD-2:
+    text: While sales are frozen, no order is active.
+    about: [Order]
+    never: { Order: { freeze: "on", status: active } }
+```
+
+`check` tries every order of the events and shows a shortest way to break the rule:
+
+    rule ORD-2 breaks: (freeze: off, status: none) → freeze sales → open → resume → (freeze: on, status: active)
+
+Now decide who is wrong: the rule, or the event `resume`.
+
+Use a lifecycle where several events change the same thing. A list gives several values: `status: [active, paused]`. Values are text: put numbers and `true` in quotes. `check` also reports a case that can never apply and a value that a variable never has.
+
+A rule about the past needs a variable that remembers it: "a cancelled order never ships" needs `cancelled before: "yes"`, which the event `cancel` sets.
+
+### Replay it against the code
+
+The lifecycle is a description, and the code can differ. So a test of the project replays it, and the lifecycle names the file: `replay: src/order.test.ts`. The test does this:
+
+    for each { from, event, to } of `norm transitions "Order"`:
+        put the real system in the state "from" and do the event
+        expect the state "to"; when "to" is null, expect "from"
+
+`check` demands that the file is one of the `tests`. Without such a test, write `untested: the reason` instead.
+
+## Code
+
+```yaml
+index: [".norm/code.scip"]      # SCIP indexes, as paths from the folder of norm.yaml
 
 except:                         # an exception that allows nothing is an error
   - { word: purchase, in: "src/migrations/*", because: A migration keeps old names. }
@@ -24,56 +106,9 @@ except:                         # an exception that allows nothing is an error
 terms:
   Order:
     is: What one customer buys at once.
-    banned: [purchase]          # never use for this concept
-    code: ["src/order.ts#Order", "src/order.ts#Order.close"]   # must exist in the index
-  Item:
-    is: One product in it.
-    links:
-      belongs to: { to: Order, count: "1" }   # 1, 0..1, 0..n, 1..n
-
-lifecycles:
-  Order status:
-    about: [Order]
-    start: { freeze: "off", status: none }  # a list of values makes several start states
-    events:
-      open:                                 # the first case that fits applies
-        - { when: { status: none, freeze: "off" }, set: { status: active } }
-        - { when: { status: none }, set: { status: paused } }
-      enable the freeze:
-        - { when: { status: active }, set: { freeze: "on", status: paused } }
-        - { set: { freeze: "on" } }
-      resume:                               # no case fits: nothing changes
-        - { when: { status: paused }, set: { status: active } }
-    never:
-      ORD-2: [{ freeze: "on", status: active }]   # any of these conditions breaks the rule
-    untested: The reason.       # only when no test names the lifecycle
-
-invariants:
-  ORD-2: { about: [Order] }
-  ORD-3:                        # a document has the line "- ORD-3. A closed order takes no new item."
-    about: [Order, Item]
-    untested: The reason.       # only when no test names the ID
+    banned: [purchase]
+    code: ["src/order.ts#Order", "src/order.ts#Order.close"]   # must exist
 ```
-
-A document rule whose prefix `norm.yaml` knows (`ORD`) must be in `invariants`. Rules with other prefixes are ignored.
-
-## Lifecycles
-
-`check` tries every order of the events and gives a shortest path to a state that breaks a rule. For the example above:
-
-    lifecycle "Order status": ORD-2 breaks: (freeze: off, status: none) → enable the freeze → open → resume → (freeze: on, status: active)
-
-It also reports a case that can never apply and a condition on a value that the variable never has. Values are text: put numbers and `true` in quotes.
-
-A rule about the past needs a variable that remembers it: "a cancelled order never ships" needs `cancelled before: "yes"`, which the event `cancel` sets.
-
-The model can differ from the code, so a test of the project replays the transitions. It names the lifecycle in quotes, and `check` demands that:
-
-    for each { from, event, to } of `norm transitions "Order status"`:
-        put the real system in the state "from" and do the event
-        expect the state "to"; when "to" is null, expect "from"
-
-## Index
 
 Build the index from the project root before `norm check`:
 
@@ -84,9 +119,9 @@ Build the index from the project root before `norm check`:
 
 ## Limits
 
-- Norm does not run the rules. A test of the project does; Norm sees only that the test names the ID.
-- Norm does not run the replay of a lifecycle. It sees only that a test names the lifecycle. It does not compare links with the code.
+- Norm does not run tests. It sees only that a test names the rule and that the replay test exists. It does not compare links with the code.
 - A lifecycle has only variables with a few named values, at most 10000 states. Counters, clocks and several workers at once need a real model checker. It does not look for states without a way out.
 - In code, banned words are searched in the names that other files can see and in their comments. Local names, comments inside functions and string literals are not searched.
+- With `-since`, the place of a comment in the code is a guess: the lines right above the name.
 - A new file that is not in the index is not noticed until the index is built again.
-- In the documents, code spans, code blocks and URLs are skipped.
+- In the documents, code blocks are skipped. Banned words are also not searched in code spans and URLs.

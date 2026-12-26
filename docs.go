@@ -7,8 +7,9 @@ import (
 )
 
 var (
-	fence    = regexp.MustCompile("^\\s*(```|~~~)")
-	ruleLine = regexp.MustCompile(`^- ([A-Z]{2,}-\d+(?:\.\d+)*)\. (.+)$`)
+	fence = regexp.MustCompile("^\\s*(```|~~~)")
+	// ruleLine is a line that states a rule: "- ORD-2. text".
+	ruleLine = regexp.MustCompile(`^- ([A-Z]{2,}-\d+(?:\.\d+)*)\. .`)
 )
 
 // docLine is one line of a document outside code blocks.
@@ -16,16 +17,6 @@ type docLine struct {
 	File   string
 	Number int
 	Text   string
-}
-
-// rule reads a "- ORD-2. text" line.
-func (l docLine) rule() (id, text string, ok bool) {
-	m := ruleLine.FindStringSubmatch(l.Text)
-	if m == nil {
-		return "", "", false
-	}
-
-	return m[1], strings.TrimSpace(m[2]), true
 }
 
 func readDocs(norm Norm, project fs.FS) ([]docLine, error) {
@@ -54,15 +45,4 @@ func readDocs(norm Norm, project fs.FS) ([]docLine, error) {
 	}
 
 	return lines, nil
-}
-
-func ruleTexts(docs []docLine) map[string]string {
-	texts := map[string]string{}
-	for _, line := range docs {
-		if id, text, ok := line.rule(); ok {
-			texts[id] = text
-		}
-	}
-
-	return texts
 }

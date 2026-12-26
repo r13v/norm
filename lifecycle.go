@@ -2,7 +2,6 @@ package main
 
 import (
 	"encoding/json"
-	"errors"
 	"fmt"
 	"maps"
 	"slices"
@@ -16,15 +15,14 @@ const maxStates = 10_000
 
 // Lifecycle says how a small set of variables changes. Norm tries every order of its events.
 type Lifecycle struct {
-	About []string `yaml:"about"`
 	// Start gives each variable its first value; several values make several start states.
 	Start Condition `yaml:"start"`
 	// Events maps an event to its cases. The first case that fits applies; when none fits, the
 	// event changes nothing.
 	Events map[string][]Case `yaml:"events"`
-	// Never maps the ID of an invariant to the conditions that break it.
-	Never map[string][]Condition `yaml:"never"`
-	// Untested is the reason why no test replays the transitions against the code.
+	// Replay is the test file that replays the transitions against the code, as a path from the
+	// project root. Untested is the reason why there is none.
+	Replay   string `yaml:"replay"`
 	Untested string `yaml:"untested"`
 }
 
@@ -83,34 +81,12 @@ func (s *State) UnmarshalYAML(data []byte) error {
 }
 
 // valueText accepts only text: YAML reads 1.1 and 1.10 as one number, and two states would merge.
-// A value left out becomes empty, and checkShape reports it with its place.
 func valueText(value any) (string, error) {
-	switch value := value.(type) {
-	case nil:
-		return "", nil
-	case string:
-		return value, nil
+	if text, ok := value.(string); ok {
+		return text, nil
 	}
 
 	return "", fmt.Errorf("value %v is not text, put it in quotes", value)
-}
-
-// UnmarshalYAML refuses a "when" without a condition, because it would mean "always".
-func (c *Case) UnmarshalYAML(data []byte) error {
-	type plain Case
-	if err := yaml.UnmarshalWithOptions(data, (*plain)(c), yaml.Strict()); err != nil {
-		return err
-	}
-
-	var keys map[string]any
-	if err := yaml.Unmarshal(data, &keys); err != nil {
-		return err
-	}
-	if _, written := keys["when"]; written && len(c.When) == 0 {
-		return errors.New("when is empty: give it a condition or leave it out")
-	}
-
-	return nil
 }
 
 func (c Condition) holds(s State) bool {
@@ -196,15 +172,9 @@ func (l Lifecycle) checkShape() []string {
 		report("no events")
 	}
 
-	// A variable can hold only a value from the start or from an event.
-	domain := map[string]map[string]bool{}
 	starts := 1
 	for _, name := range sortedKeys(l.Start) {
-		domain[name] = map[string]bool{}
-		for _, value := range l.Start[name] {
-			domain[name][value] = true
-		}
-		if len(l.Start[name]) == 0 || domain[name][""] {
+		if len(l.Start[name]) == 0 || slices.Contains(l.Start[name], "") {
 			report("start: %q has no value", name)
 		}
 		starts = min(starts*len(l.Start[name]), maxStates+1)
@@ -212,6 +182,7 @@ func (l Lifecycle) checkShape() []string {
 	if starts > maxStates {
 		report("more than %d start states, make it smaller", maxStates)
 	}
+
 	for _, event := range sortedKeys(l.Events) {
 		if len(l.Events[event]) == 0 {
 			report("event %q has no cases", event)
@@ -221,52 +192,62 @@ func (l Lifecycle) checkShape() []string {
 				report("event %q, case %d: sets nothing", event, i+1)
 			}
 			for _, name := range sortedKeys(c.Set) {
-				if domain[name] == nil {
+				if l.Start[name] == nil {
 					report("event %q, case %d: sets %q, which has no start value", event, i+1, name)
-					continue
 				}
 				if c.Set[name] == "" {
 					report("event %q, case %d: sets %q to no value", event, i+1, name)
 				}
-				domain[name][c.Set[name]] = true
 			}
-		}
-	}
-
-	checkCondition := func(where string, c Condition) {
-		for _, name := range sortedKeys(c) {
-			if domain[name] == nil {
-				report("%s: unknown variable %q", where, name)
+			if c.When == nil {
 				continue
 			}
-			if len(c[name]) == 0 {
-				report("%s: %q has no value", where, name)
+			for _, p := range l.checkCondition(c.When) {
+				report("event %q, case %d: %s", event, i+1, p)
 			}
-			for _, value := range c[name] {
-				if !domain[name][value] {
-					report("%s: %q is never %q", where, name, value)
-				}
-			}
-		}
-	}
-	for _, event := range sortedKeys(l.Events) {
-		for i, c := range l.Events[event] {
-			checkCondition(fmt.Sprintf("event %q, case %d", event, i+1), c.When)
-		}
-	}
-	for _, id := range sortedKeys(l.Never) {
-		if len(l.Never[id]) == 0 {
-			report("never %s: no condition", id)
-		}
-		for _, c := range l.Never[id] {
-			if len(c) == 0 {
-				report("never %s: empty condition", id)
-			}
-			checkCondition("never "+id, c)
 		}
 	}
 
 	return problems
+}
+
+// checkCondition finds what makes a condition meaningless. A variable can hold only a value from the
+// start or from an event, so any other value is a typo.
+func (l Lifecycle) checkCondition(c Condition) []string {
+	if len(c) == 0 {
+		return []string{"empty condition"}
+	}
+
+	var problems []string
+	for _, name := range sortedKeys(c) {
+		if l.Start[name] == nil {
+			problems = append(problems, fmt.Sprintf("unknown variable %q", name))
+			continue
+		}
+		if len(c[name]) == 0 {
+			problems = append(problems, fmt.Sprintf("%q has no value", name))
+		}
+		for _, value := range c[name] {
+			if !l.canHold(name, value) {
+				problems = append(problems, fmt.Sprintf("%q is never %q", name, value))
+			}
+		}
+	}
+
+	return problems
+}
+
+func (l Lifecycle) canHold(name, value string) bool {
+	if slices.Contains(l.Start[name], value) {
+		return true
+	}
+	for _, cases := range l.Events {
+		if slices.ContainsFunc(cases, func(c Case) bool { return c.Set[name] == value }) {
+			return true
+		}
+	}
+
+	return false
 }
 
 // explore searches breadth first, so the first path to a state is a shortest one.
@@ -334,14 +315,14 @@ func (l Lifecycle) starts() []State {
 	return states
 }
 
-// check reports broken rules and cases that can never apply.
-func (l Lifecycle) check() []string {
+// check returns the problems of the lifecycle itself, and the life when there is one to look at.
+func (l Lifecycle) check() (life, []string) {
 	if problems := l.checkShape(); len(problems) > 0 {
-		return problems
+		return life{}, problems
 	}
 	found, err := l.explore()
 	if err != nil {
-		return []string{err.Error()}
+		return life{}, []string{err.Error()}
 	}
 
 	var problems []string
@@ -352,16 +333,18 @@ func (l Lifecycle) check() []string {
 			}
 		}
 	}
-	for _, id := range sortedKeys(l.Never) {
-		at := slices.IndexFunc(found.states, func(r reached) bool {
-			return slices.ContainsFunc(l.Never[id], func(c Condition) bool { return c.holds(r.state) })
-		})
-		if at >= 0 {
-			problems = append(problems, fmt.Sprintf("%s breaks: %s", id, found.path(at)))
-		}
+
+	return found, problems
+}
+
+// pathTo gives a shortest path to a state that fits the condition, or "" when none is reachable.
+func (f life) pathTo(c Condition) string {
+	at := slices.IndexFunc(f.states, func(r reached) bool { return c.holds(r.state) })
+	if at < 0 {
+		return ""
 	}
 
-	return problems
+	return f.path(at)
 }
 
 // Transitions lists what each event does in each reachable state, for a test that replays it.

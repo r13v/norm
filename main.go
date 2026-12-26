@@ -9,14 +9,17 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"strings"
 )
 
 const usage = `usage:
-  norm check       [-root DIR] [-norm FILE]
-  norm context     [-root DIR] [-norm FILE] TERM
-  norm transitions [-root DIR] [-norm FILE] LIFECYCLE
+  norm check       [-root DIR] [-norm FILE] [-since REV]
+  norm context     [-root DIR] [-norm FILE] TERM|RULE
+  norm transitions [-root DIR] [-norm FILE] TERM
 
 -root is the project directory (default "."), -norm its model (default ROOT/norm.yaml).
+With -since, banned words in documents and code count only on the lines changed since the
+branch left the Git revision REV.
 `
 
 var errProblems = errors.New("the norm has problems")
@@ -41,6 +44,7 @@ func run(args []string, out io.Writer) error {
 	flags.Usage = func() { fmt.Fprint(flags.Output(), usage) }
 	root := flags.String("root", ".", "")
 	path := flags.String("norm", "", "")
+	since := flags.String("since", "", "")
 	if err := flags.Parse(args[1:]); err != nil {
 		return err
 	}
@@ -50,9 +54,11 @@ func run(args []string, out io.Writer) error {
 
 	switch {
 	case args[0] == "check" && flags.NArg() == 0:
-		return check(*root, *path, out)
+		return check(*root, *path, *since, out)
+	case *since != "":
+		return errors.New(usage)
 	case args[0] == "context" && flags.NArg() == 1:
-		return printContext(*root, *path, flags.Arg(0), out)
+		return printContext(*path, flags.Arg(0), out)
 	case args[0] == "transitions" && flags.NArg() == 1:
 		return printTransitions(*path, flags.Arg(0), out)
 	}
@@ -60,7 +66,7 @@ func run(args []string, out io.Writer) error {
 	return errors.New(usage)
 }
 
-func check(root, path string, out io.Writer) error {
+func check(root, path, since string, out io.Writer) error {
 	norm, err := Load(path)
 	if err != nil {
 		return err
@@ -75,7 +81,13 @@ func check(root, path string, out io.Writer) error {
 			return err
 		}
 	}
-	projectProblems, err := CheckProject(norm, os.DirFS(root), index)
+	var changed changedLines
+	if since != "" {
+		if changed, err = linesChangedSince(root, since); err != nil {
+			return err
+		}
+	}
+	projectProblems, err := CheckProject(norm, os.DirFS(root), index, changed)
 	if err != nil {
 		return err
 	}
@@ -88,21 +100,21 @@ func check(root, path string, out io.Writer) error {
 		fmt.Fprintf(out, "%d problems\n", len(problems))
 		return errProblems
 	}
-	fmt.Fprintf(out, "ok: %d terms, %d lifecycles, %d invariants\n", len(norm.Terms), len(norm.Lifecycles), len(norm.Invariants))
+	fmt.Fprintf(out, "ok: %d terms, %d rules\n", len(norm.Terms), len(norm.Rules))
 
 	return nil
 }
 
-func printContext(root, path, name string, out io.Writer) error {
+func printContext(path, name string, out io.Writer) error {
 	norm, err := Load(path)
 	if err != nil {
 		return err
 	}
-	term, err := norm.Find(name)
-	if err != nil {
-		return err
+	if id := strings.ToUpper(name); norm.Rules[id].Text != "" {
+		fmt.Fprint(out, RuleContext(norm, id))
+		return nil
 	}
-	docs, err := readDocs(norm, os.DirFS(root))
+	term, err := norm.Find(name)
 	if err != nil {
 		return err
 	}
@@ -110,7 +122,7 @@ func printContext(root, path, name string, out io.Writer) error {
 	if err != nil {
 		return err
 	}
-	fmt.Fprint(out, Context(norm, ruleTexts(docs), index, term))
+	fmt.Fprint(out, Context(norm, index, term))
 
 	return nil
 }
@@ -120,13 +132,17 @@ func printTransitions(path, name string, out io.Writer) error {
 	if err != nil {
 		return err
 	}
-	l, ok := norm.Lifecycles[name]
-	if !ok {
-		return fmt.Errorf("unknown lifecycle %q", name)
+	term, err := norm.Find(name)
+	if err != nil {
+		return err
+	}
+	l := norm.Terms[term].Lifecycle
+	if l == nil {
+		return fmt.Errorf("term %q has no lifecycle", term)
 	}
 	transitions, err := l.Transitions()
 	if err != nil {
-		return fmt.Errorf("lifecycle %q: %w", name, err)
+		return fmt.Errorf("term %q: lifecycle: %w", term, err)
 	}
 
 	return json.NewEncoder(out).Encode(transitions)

@@ -12,8 +12,8 @@ import (
 )
 
 var (
-	invariantID = regexp.MustCompile(`^[A-Z]{2,}-\d+(\.\d+)*$`)
-	counts      = []string{"1", "0..1", "0..n", "1..n"}
+	ruleID = regexp.MustCompile(`^[A-Z]{2,}-\d+(\.\d+)*$`)
+	counts = []string{"1", "0..1", "0..n", "1..n"}
 )
 
 // CheckModel finds the contradictions inside the norm itself.
@@ -50,6 +50,15 @@ func CheckModel(norm Norm) []string {
 			owner[key] = name
 		}
 
+		for _, word := range t.Avoid {
+			switch {
+			case strings.TrimSpace(word) == "":
+				report("term %q: empty word to avoid", name)
+			case owner[strings.ToLower(word)] == name:
+				report("term %q: avoid %q is its own name or banned word", name, word)
+			}
+		}
+
 		for _, link := range sortedKeys(t.Links) {
 			l := t.Links[link]
 			if _, ok := norm.Terms[l.To]; !ok {
@@ -61,45 +70,67 @@ func CheckModel(norm Norm) []string {
 		}
 	}
 
-	checkAbout := func(what string, about []string) {
-		if len(about) == 0 {
-			report("%s: about no term", what)
-		}
-		for _, term := range about {
-			if _, ok := norm.Terms[term]; !ok {
-				report("%s: about unknown term %q", what, term)
+	lives := map[string]life{}
+	for _, name := range sortedKeys(norm.Terms) {
+		if l := norm.Terms[name].Lifecycle; l != nil {
+			found, broken := l.check()
+			lives[name] = found
+			for _, p := range broken {
+				report("term %q: lifecycle: %s", name, p)
 			}
-		}
-	}
-	for _, name := range sortedKeys(norm.Lifecycles) {
-		l := norm.Lifecycles[name]
-		if strings.TrimSpace(name) == "" {
-			report("lifecycle %q: no name", name)
-		}
-		checkAbout(fmt.Sprintf("lifecycle %q", name), l.About)
-		for _, id := range sortedKeys(l.Never) {
-			if _, ok := norm.Invariants[id]; !ok {
-				report("lifecycle %q: never names unknown invariant %s", name, id)
-			}
-		}
-		for _, p := range l.check() {
-			report("lifecycle %q: %s", name, p)
 		}
 	}
 
-	for _, id := range sortedKeys(norm.Invariants) {
-		if !invariantID.MatchString(id) {
-			report("invariant %q: ID must look like ABC-1", id)
+	for _, id := range sortedKeys(norm.Rules) {
+		rule := norm.Rules[id]
+		if !ruleID.MatchString(id) {
+			report("rule %q: ID must look like ABC-1", id)
 		}
-		checkAbout("invariant "+id, norm.Invariants[id].About)
+		if strings.TrimSpace(rule.Text) == "" {
+			report("rule %s: no text", id)
+		}
+		if len(rule.About) == 0 {
+			report("rule %s: about no term", id)
+		}
+		for _, term := range rule.About {
+			if _, ok := norm.Terms[term]; !ok {
+				report("rule %s: about unknown term %q", id, term)
+			}
+		}
+
+		if rule.Never != nil && len(rule.Never) != 1 {
+			report("rule %s: never names %d terms, want one", id, len(rule.Never))
+			continue
+		}
+		for term, condition := range rule.Never {
+			l := norm.Terms[term].Lifecycle
+			if l == nil {
+				report("rule %s: never names %q, which has no lifecycle", id, term)
+				continue
+			}
+			if !slices.Contains(rule.About, term) {
+				report("rule %s: never names %q, but about does not", id, term)
+			}
+			if len(lives[term].states) == 0 {
+				continue // The lifecycle is reported already.
+			}
+			mistakes := l.checkCondition(condition)
+			for _, p := range mistakes {
+				report("rule %s: never: %s", id, p)
+			}
+			if path := lives[term].pathTo(condition); len(mistakes) == 0 && path != "" {
+				report("rule %s breaks: %s", id, path)
+			}
+		}
 	}
 
 	return problems
 }
 
 // CheckProject compares the norm with the documents, the tests and the code of the project.
-// index is nil when the norm names no index.
-func CheckProject(norm Norm, project fs.FS, index *Index) ([]string, error) {
+// index is nil when the norm names no index. Banned words in the documents and the code count only
+// on the changed lines.
+func CheckProject(norm Norm, project fs.FS, index *Index, changed changedLines) ([]string, error) {
 	docs, err := readDocs(norm, project)
 	if err != nil {
 		return nil, err
@@ -111,57 +142,89 @@ func CheckProject(norm Norm, project fs.FS, index *Index) ([]string, error) {
 
 	words, problems := newVocabulary(norm)
 	for _, name := range sortedKeys(norm.Terms) {
-		problems = append(problems, words.check("", fmt.Sprintf("term %q", name), norm.Terms[name].Is)...)
-	}
-	for _, name := range sortedKeys(norm.Lifecycles) {
-		where := fmt.Sprintf("lifecycle %q", name)
-		problems = append(problems, words.check("", where, name)...)
-		for _, word := range norm.Lifecycles[name].words() {
-			problems = append(problems, words.check("", fmt.Sprintf("%s: %q", where, word), word)...)
+		t := norm.Terms[name]
+		problems = append(problems, words.check("", fmt.Sprintf("term %q", name), t.Is)...)
+		if t.Lifecycle == nil {
+			continue
+		}
+		for _, word := range t.Lifecycle.words() {
+			problems = append(problems, words.check("", fmt.Sprintf("term %q: lifecycle: %q", name, word), word)...)
 		}
 	}
+	for _, id := range sortedKeys(norm.Rules) {
+		problems = append(problems, words.check("", "rule "+id, norm.Rules[id].Text)...)
+	}
 	for _, line := range docs {
-		problems = append(problems, words.check(line.File, fmt.Sprintf("%s:%d", line.File, line.Number), line.Text)...)
+		// An unchanged line is checked too: an exception that it needs is in use.
+		found := words.check(line.File, fmt.Sprintf("%s:%d", line.File, line.Number), line.Text)
+		if changed.has(line.File, line.Number, line.Number) {
+			problems = append(problems, found...)
+		}
 	}
 
-	problems = append(problems, checkRules(norm, docs)...)
-	testProblems, err := checkTests(norm, project, tests)
+	ids := newRuleIDs(norm)
+	problems = append(problems, checkMentions(norm, ids, docs)...)
+	testProblems, err := checkTests(norm, ids, project, tests)
 	if err != nil {
 		return nil, err
 	}
 	problems = append(problems, testProblems...)
-	problems = append(problems, checkCode(norm, index, words)...)
+	problems = append(problems, checkCode(norm, index, words, changed)...)
 
 	return append(problems, words.unused()...), nil
 }
 
-// checkRules compares the invariants with the rules that the documents state.
-func checkRules(norm Norm, docs []docLine) []string {
-	ours := map[string]bool{}
-	for id := range norm.Invariants {
-		ours[idPrefix(id)] = true
+// ruleIDs finds rule IDs in a text. Only the prefixes of the norm count, so "UTF-8" is no rule.
+type ruleIDs struct {
+	norm    Norm
+	pattern *regexp.Regexp
+}
+
+func newRuleIDs(norm Norm) ruleIDs {
+	prefixes := map[string]bool{}
+	for id := range norm.Rules {
+		prefix, _, _ := strings.Cut(id, "-")
+		prefixes[regexp.QuoteMeta(prefix)] = true
+	}
+	if len(prefixes) == 0 {
+		return ruleIDs{norm: norm}
 	}
 
+	return ruleIDs{norm, regexp.MustCompile(`\b(?:` + strings.Join(sortedKeys(prefixes), "|") + `)-\d+(?:\.\d+)*\b`)}
+}
+
+func (r ruleIDs) in(text string) []string {
+	if r.pattern == nil {
+		return nil
+	}
+
+	return r.pattern.FindAllString(text, -1)
+}
+
+// unknown reports the IDs that the norm does not have.
+func (r ruleIDs) unknown(where, text string) []string {
 	var problems []string
-	stated := map[string]docLine{}
-	for _, line := range docs {
-		id, _, ok := line.rule()
-		if !ok || !ours[idPrefix(id)] {
-			continue
-		}
-		if first, twice := stated[id]; twice {
-			problems = append(problems, fmt.Sprintf("%s:%d: states %s again, first at %s:%d", line.File, line.Number, id, first.File, first.Number))
-			continue
-		}
-		stated[id] = line
-		if _, known := norm.Invariants[id]; !known {
-			problems = append(problems, fmt.Sprintf("%s:%d: rule %s is not in the norm", line.File, line.Number, id))
+	for _, id := range r.in(text) {
+		if _, ok := r.norm.Rules[id]; !ok {
+			problems = append(problems, fmt.Sprintf("%s: names unknown rule %s", where, id))
 		}
 	}
 
-	for _, id := range sortedKeys(norm.Invariants) {
-		if _, ok := stated[id]; !ok {
-			problems = append(problems, fmt.Sprintf("invariant %s: no document states it", id))
+	return problems
+}
+
+// checkMentions checks the rule IDs in the rules and in the documents. The text of a rule lives in
+// the norm only, so a document must not state it again.
+func checkMentions(norm Norm, ids ruleIDs, docs []docLine) []string {
+	var problems []string
+	for _, id := range sortedKeys(norm.Rules) {
+		problems = append(problems, ids.unknown("rule "+id, norm.Rules[id].Text)...)
+	}
+	for _, line := range docs {
+		where := fmt.Sprintf("%s:%d", line.File, line.Number)
+		problems = append(problems, ids.unknown(where, line.Text)...)
+		if m := ruleLine.FindStringSubmatch(line.Text); m != nil && norm.Rules[m[1]].Text != "" {
+			problems = append(problems, fmt.Sprintf("%s: states %s, whose text is in the norm", where, m[1]))
 		}
 	}
 
@@ -170,7 +233,7 @@ func checkRules(norm Norm, docs []docLine) []string {
 
 // checkCode checks that each symbol of a term exists, and looks for banned words in the names and
 // the comments of the code.
-func checkCode(norm Norm, index *Index, words *vocabulary) []string {
+func checkCode(norm Norm, index *Index, words *vocabulary, changed changedLines) []string {
 	var problems []string
 	for _, name := range sortedKeys(norm.Terms) {
 		for _, ref := range norm.Terms[name].Code {
@@ -187,18 +250,20 @@ func checkCode(norm Norm, index *Index, words *vocabulary) []string {
 
 	for _, s := range index.Symbols {
 		where := fmt.Sprintf("%s:%d: name %s", s.File, s.Line, s.Name)
-		problems = append(problems, words.check(s.File, where, splitName(s.Own))...)
+		found := words.check(s.File, where, splitName(s.Own))
+		if changed.has(s.File, s.Line, s.Line) {
+			problems = append(problems, found...)
+		}
 		where = fmt.Sprintf("%s:%d: comment of %s", s.File, s.Line, s.Name)
-		problems = append(problems, words.check(s.File, where, s.Comment)...)
+		found = words.check(s.File, where, s.Comment)
+		// The index does not say where the comment is: it ends above the name, with a line or two
+		// for its marks.
+		if changed.has(s.File, s.Line-strings.Count(s.Comment, "\n")-3, s.Line) {
+			problems = append(problems, found...)
+		}
 	}
 
 	return problems
-}
-
-func idPrefix(id string) string {
-	prefix, _, _ := strings.Cut(id, "-")
-
-	return prefix
 }
 
 // expand resolves globs to files. A glob without a match is an error: the check would pass on nothing.
@@ -219,55 +284,52 @@ func expand(project fs.FS, field string, globs []string) ([]string, error) {
 	return slices.Compact(files), nil
 }
 
-// checkTests links invariants and tests by ID, and lifecycles and tests by the quoted name. A link
-// proves that a test names the rule or the lifecycle, not that it checks it.
-func checkTests(norm Norm, project fs.FS, tests []string) ([]string, error) {
-	prefixes := map[string]bool{}
-	for id := range norm.Invariants {
-		prefixes[regexp.QuoteMeta(idPrefix(id))] = true
-	}
-	ids := regexp.MustCompile(`\b(?:` + strings.Join(sortedKeys(prefixes), "|") + `)-\d+(?:\.\d+)*\b`)
-
+// checkTests links rules and tests by ID, and a lifecycle with the test file that it names. A link
+// proves that a test names the thing, not that it checks it.
+func checkTests(norm Norm, ids ruleIDs, project fs.FS, tests []string) ([]string, error) {
 	var problems []string
-	named, replayed := map[string]bool{}, map[string]bool{}
+	named := map[string]bool{}
 	for _, file := range tests {
 		data, err := fs.ReadFile(project, file)
 		if err != nil {
 			return nil, err
 		}
 
-		for name := range norm.Lifecycles {
-			for _, quote := range []string{"\"", "'", "`"} {
-				replayed[name] = replayed[name] || strings.Contains(string(data), quote+name+quote)
-			}
-		}
-		if len(prefixes) == 0 {
-			continue
-		}
 		for i, line := range strings.Split(string(data), "\n") {
-			for _, id := range ids.FindAllString(line, -1) {
+			for _, id := range ids.in(line) {
 				named[id] = true
-				if _, ok := norm.Invariants[id]; !ok {
-					problems = append(problems, fmt.Sprintf("%s:%d: names unknown invariant %s", file, i+1, id))
-				}
 			}
+			problems = append(problems, ids.unknown(fmt.Sprintf("%s:%d", file, i+1), line)...)
 		}
 	}
 
-	link := func(what string, named bool, untested string) {
-		excused := strings.TrimSpace(untested) != ""
-		if !named && !excused {
-			problems = append(problems, what+": no test names it")
+	for _, id := range sortedKeys(norm.Rules) {
+		excused := strings.TrimSpace(norm.Rules[id].Untested) != ""
+		if !named[id] && !excused {
+			problems = append(problems, "rule "+id+": no test names it")
 		}
-		if named && excused {
-			problems = append(problems, what+": marked untested, but a test names it")
+		if named[id] && excused {
+			problems = append(problems, "rule "+id+": marked untested, but a test names it")
 		}
 	}
-	for _, id := range sortedKeys(norm.Invariants) {
-		link("invariant "+id, named[id], norm.Invariants[id].Untested)
-	}
-	for _, name := range sortedKeys(norm.Lifecycles) {
-		link(fmt.Sprintf("lifecycle %q", name), replayed[name], norm.Lifecycles[name].Untested)
+	for _, name := range sortedKeys(norm.Terms) {
+		l := norm.Terms[name].Lifecycle
+		if l == nil {
+			continue
+		}
+		excused := strings.TrimSpace(l.Untested) != ""
+		problem := ""
+		switch {
+		case l.Replay == "" && !excused:
+			problem = "no replay test"
+		case l.Replay != "" && excused:
+			problem = "marked untested, but has a replay test"
+		case l.Replay != "" && !slices.Contains(tests, l.Replay):
+			problem = fmt.Sprintf("replay %q is not one of the tests", l.Replay)
+		}
+		if problem != "" {
+			problems = append(problems, fmt.Sprintf("term %q: lifecycle: %s", name, problem))
+		}
 	}
 
 	return problems, nil
