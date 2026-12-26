@@ -13,7 +13,7 @@ import (
 
 // Norm is the whole model of one project: what exists and what must hold.
 type Norm struct {
-	// Include lists globs of more files with terms and rules, from the folder of the norm file.
+	// Include lists globs of topics, from the folder of the norm file.
 	Include []string `yaml:"include"`
 	// Docs are globs from the project root.
 	Docs  []string `yaml:"docs"`
@@ -23,6 +23,17 @@ type Norm struct {
 	Except []Exception     `yaml:"except"`
 	Terms  map[string]Term `yaml:"terms"`
 	Rules  map[string]Rule `yaml:"rules"`
+	// Topics are the files that hold the terms and rules, in the order of their names.
+	Topics []Topic `yaml:"-"`
+}
+
+// Topic is one file of the norm: a part of the project, named after the file.
+type Topic struct {
+	Name string `yaml:"-"`
+	// Is is empty only for the main file.
+	Is    string          `yaml:"is"`
+	Terms map[string]Term `yaml:"terms"`
+	Rules map[string]Rule `yaml:"rules"`
 }
 
 // Suite is a set of test files that name rules in the same way.
@@ -84,27 +95,42 @@ func Load(path string) (Norm, error) {
 	if err != nil {
 		return Norm{}, fmt.Errorf("%s: %w", path, err)
 	}
-	terms, rules := merged[Term]{}, merged[Rule]{}
+	topics, terms, rules := merged[Topic]{}, merged[Term]{}, merged[Rule]{}
 	if err := errors.Join(terms.add(path, norm.Terms), rules.add(path, norm.Rules)); err != nil {
 		return Norm{}, err
 	}
+	if len(norm.Terms)+len(norm.Rules) > 0 {
+		norm.Topics = append(norm.Topics, Topic{Name: topicName(path), Terms: norm.Terms, Rules: norm.Rules})
+		topics[strings.ToLower(topicName(path))] = entry[Topic]{file: path}
+	}
 	for _, file := range files {
 		file = filepath.Join(dir, file)
-		var part struct {
-			Terms map[string]Term `yaml:"terms"`
-			Rules map[string]Rule `yaml:"rules"`
-		}
-		if err := decode(file, &part); err != nil {
+		topic := Topic{Name: topicName(file)}
+		if err := decode(file, &topic); err != nil {
 			return Norm{}, err
 		}
-		if err := errors.Join(terms.add(file, part.Terms), rules.add(file, part.Rules)); err != nil {
+		if topic.Is == "" {
+			return Norm{}, fmt.Errorf("%s: no `is`: say what the topic is", file)
+		}
+		if err := errors.Join(
+			topics.add(file, map[string]Topic{strings.ToLower(topic.Name): topic}),
+			terms.add(file, topic.Terms),
+			rules.add(file, topic.Rules),
+		); err != nil {
 			return Norm{}, err
 		}
+		norm.Topics = append(norm.Topics, topic)
 	}
 	norm.Terms, norm.Rules = terms.values(), rules.values()
 
 	if len(norm.Terms) == 0 {
 		return Norm{}, fmt.Errorf("%s: no terms", path)
+	}
+	for term := range norm.Terms {
+		// The name of the main file is fixed, so there the term wins.
+		if topic, taken := topics[strings.ToLower(term)]; taken && topic.file != path {
+			return Norm{}, fmt.Errorf("%s: the topic has the name of the term %q, rename the file", topic.file, term)
+		}
 	}
 
 	return norm, nil
@@ -130,8 +156,24 @@ func decode(path string, into any) error {
 	return nil
 }
 
+func topicName(path string) string {
+	return strings.TrimSuffix(filepath.Base(path), filepath.Ext(path))
+}
+
+// topic looks a topic up without regard to case.
+func (norm Norm) topic(name string) (Topic, bool) {
+	at := slices.IndexFunc(norm.Topics, func(t Topic) bool { return strings.EqualFold(t.Name, name) })
+	if at < 0 {
+		return Topic{}, false
+	}
+
+	return norm.Topics[at], true
+}
+
 // merged collects the entries of several files and remembers the file of each.
-type merged[V any] map[string]struct {
+type merged[V any] map[string]entry[V]
+
+type entry[V any] struct {
 	value V
 	file  string
 }
@@ -141,10 +183,7 @@ func (m merged[V]) add(file string, entries map[string]V) error {
 		if other, taken := m[key]; taken {
 			return fmt.Errorf("%s: %q is already in %s", file, key, other.file)
 		}
-		m[key] = struct {
-			value V
-			file  string
-		}{entries[key], file}
+		m[key] = entry[V]{entries[key], file}
 	}
 
 	return nil

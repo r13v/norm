@@ -14,10 +14,11 @@ import (
 
 const usage = `usage:
   norm check       [-root DIR] [-norm FILE] [-since REV]
-  norm context     [-root DIR] [-norm FILE] TERM|RULE
+  norm context     [-root DIR] [-norm FILE] [TOPIC|TERM|RULE]
   norm transitions [-root DIR] [-norm FILE] TERM
 
 -root is the project directory (default "."), -norm its model (default ROOT/norm.yaml).
+context without a name prints the map: the topics and their terms.
 With -since, banned words in documents and code count only on the lines changed since the
 branch left the Git revision REV.
 `
@@ -57,7 +58,7 @@ func run(args []string, out io.Writer) error {
 		return check(*root, *path, *since, out)
 	case *since != "":
 		return errors.New(usage)
-	case args[0] == "context" && flags.NArg() == 1:
+	case args[0] == "context" && flags.NArg() <= 1:
 		return printContext(*path, flags.Arg(0), out)
 	case args[0] == "transitions" && flags.NArg() == 1:
 		return printTransitions(*path, flags.Arg(0), out)
@@ -100,7 +101,13 @@ func check(root, path, since string, out io.Writer) error {
 		fmt.Fprintf(out, "%d problems\n", len(problems))
 		return errProblems
 	}
-	fmt.Fprintf(out, "ok: %d terms, %d rules\n", len(norm.Terms), len(norm.Rules))
+	untested := 0
+	for _, rule := range norm.Rules {
+		if rule.Untested != "" {
+			untested++
+		}
+	}
+	fmt.Fprintf(out, "ok: %d terms, %d rules, %d untested\n", len(norm.Terms), len(norm.Rules), untested)
 
 	return nil
 }
@@ -110,12 +117,20 @@ func printContext(path, name string, out io.Writer) error {
 	if err != nil {
 		return err
 	}
+	if name == "" {
+		fmt.Fprint(out, Map(norm))
+		return nil
+	}
 	if id := strings.ToUpper(name); norm.Rules[id].Text != "" {
 		fmt.Fprint(out, RuleContext(norm, id))
 		return nil
 	}
 	term, err := norm.Find(name)
 	if err != nil {
+		if topic, ok := norm.topic(name); ok {
+			fmt.Fprint(out, TopicContext(norm, topic))
+			return nil
+		}
 		return err
 	}
 	index, err := LoadIndex(norm, path)

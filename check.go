@@ -141,6 +141,9 @@ func CheckProject(norm Norm, project fs.FS, index *Index, changed changedLines) 
 			problems = append(problems, words.check("", fmt.Sprintf("term %q: lifecycle: %q", name, word), word)...)
 		}
 	}
+	for _, topic := range norm.Topics {
+		problems = append(problems, words.check("", fmt.Sprintf("topic %q", topic.Name), topic.Is)...)
+	}
 	for _, id := range sortedKeys(norm.Rules) {
 		problems = append(problems, words.check("", "rule "+id, norm.Rules[id].Text)...)
 	}

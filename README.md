@@ -1,9 +1,9 @@
 # Norm
 
-Norm keeps what is true about a project in one file, `norm.yaml`: what its words mean, what must always hold, and how things change. It replaces a glossary that only people and models check.
+Norm keeps what is true about a project in one place, `norm.yaml`: what its words mean, what must always hold, and how things change. It replaces a glossary that only people and models check.
 
 - `norm check` compares the file with the documents, the tests and the code. It uses no LLM. Exit code: 0 clean, 1 problems, 2 the command could not run.
-- `norm context TERM` prints all about one term, for an agent: definition, links, lifecycle, rules, code and who uses it. `norm context ORD-1` prints a rule and its terms.
+- `norm context TERM` prints all about one term, for an agent: definition, links, lifecycle, rules, code and who uses it. `norm context ORD-1` prints a rule and its terms, `norm context` the map of the project.
 - `norm transitions TERM` prints the lifecycle of a term as JSON, for a test that replays it against the code.
 
 Take a binary from the [releases](https://github.com/r13v/norm/releases), or install it with mise or Go 1.27.5 or later:
@@ -46,15 +46,26 @@ A **rule** is one thing that must always hold. Its ID connects it with the tests
 
 `norm context Order` lists the rules whose text names an order. When a rule does not name its term, add `about: [Order]`.
 
-### Several files
+### Topics
 
-When the file grows, keep the settings in `norm.yaml` and move terms and rules to files by topic:
+When the file grows, keep the settings in `norm.yaml` and give each part of the project its own file:
 
 ```yaml
 include: ["norm/*.yaml"]        # from the folder of norm.yaml
 ```
 
-An included file has only `terms` and `rules`. A term or a rule in two files is an error.
+```yaml
+# norm/orders.yaml
+is: From the first item in the cart to the delivery.
+terms:
+  Order: …
+rules:
+  ORD-1: …
+```
+
+The file is a topic with the name of the file. It says what the topic `is` and has its `terms` and `rules`, nothing else. A term or a rule in two files is an error, and so is a topic with the name of a term.
+
+`norm context` prints all topics with their terms, and `norm context orders` prints one topic with its definitions and rules.
 
 ### In a project with old documents
 

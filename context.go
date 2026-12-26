@@ -5,8 +5,47 @@ import (
 	"fmt"
 	"maps"
 	"slices"
+	"strconv"
 	"strings"
 )
+
+// Map renders the topics of the project and the terms of each.
+func Map(norm Norm) string {
+	var b strings.Builder
+	b.WriteString("`norm context NAME` gives a topic, a term or a rule.\n")
+	for _, topic := range norm.Topics {
+		fmt.Fprintf(&b, "\n## %s\n\n", topic.Name)
+		if topic.Is != "" {
+			fmt.Fprintf(&b, "%s\n\n", strings.TrimSpace(topic.Is))
+		}
+		if len(topic.Terms) > 0 {
+			fmt.Fprintf(&b, "Terms: %s\n", strings.Join(sortedKeys(topic.Terms), ", "))
+		}
+		fmt.Fprintf(&b, "Rules: %d\n", len(topic.Rules))
+	}
+
+	return b.String()
+}
+
+// TopicContext renders one topic: the definitions of its terms and its rules in full.
+func TopicContext(norm Norm, topic Topic) string {
+	var b strings.Builder
+	fmt.Fprintf(&b, "# %s\n", topic.Name)
+	if topic.Is != "" {
+		fmt.Fprintf(&b, "\n%s\n", strings.TrimSpace(topic.Is))
+	}
+	if len(topic.Terms) > 0 {
+		fmt.Fprintf(&b, "\n## Terms\n\n%s", definitions(norm, sortedKeys(topic.Terms)))
+	}
+	if len(topic.Rules) > 0 {
+		b.WriteString("\n## Must hold\n\n")
+		for _, id := range sortedIDs(topic.Rules) {
+			fmt.Fprintf(&b, "- %s. %s\n", id, ruleText(topic.Rules[id]))
+		}
+	}
+
+	return b.String()
+}
 
 // Context renders the part of the norm around one term: its definition, links both ways, lifecycle,
 // the rules about it, its code and the definitions of its neighbors. index is nil when the norm names no index.
@@ -44,7 +83,7 @@ func Context(norm Norm, index *Index, name string) string {
 	}
 
 	var about, naming strings.Builder
-	for _, id := range sortedKeys(norm.Rules) {
+	for _, id := range sortedIDs(norm.Rules) {
 		rule := norm.Rules[id]
 		_, limited := rule.Never[name]
 		if limited || slices.Contains(rule.About, name) {
@@ -89,6 +128,24 @@ func RuleContext(norm Norm, id string) string {
 	}
 
 	return text
+}
+
+// sortedIDs puts ORD-2 before ORD-10.
+func sortedIDs(rules map[string]Rule) []string {
+	numbers := func(text string) (all []int) {
+		for _, part := range strings.Split(text, ".") {
+			n, _ := strconv.Atoi(part)
+			all = append(all, n)
+		}
+		return all
+	}
+
+	return slices.SortedFunc(maps.Keys(rules), func(a, b string) int {
+		prefixA, restA, _ := strings.Cut(a, "-")
+		prefixB, restB, _ := strings.Cut(b, "-")
+
+		return cmp.Or(cmp.Compare(prefixA, prefixB), slices.Compare(numbers(restA), numbers(restB)))
+	})
 }
 
 // termsIn finds the terms that a text names. In "order line" it finds the term Order line, not Order.

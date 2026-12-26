@@ -146,7 +146,7 @@ func runNorm(t *testing.T, norm, doc, test string, args ...string) (string, erro
 
 func TestCheckAcceptsAConsistentNorm(t *testing.T) {
 	out, err := runNorm(t, good, goodDoc, goodTest, "check")
-	if err != nil || out != "ok: 2 terms, 1 rules\n" {
+	if err != nil || out != "ok: 2 terms, 1 rules, 0 untested\n" {
 		t.Fatalf("err %v, out:\n%s", err, out)
 	}
 }
@@ -587,28 +587,94 @@ func TestABrokenRuleComesWithAShortestPath(t *testing.T) {
 	}
 }
 
-func TestTheNormCanIncludeFiles(t *testing.T) {
+func TestTheNormCanIncludeTopics(t *testing.T) {
 	head, rules, _ := strings.Cut(good, "rules:")
 	root := project(t, "include: [\"parts/*.yaml\"]"+head, goodDoc, goodTest, goodCode)
 	if err := os.Mkdir(filepath.Join(root, "parts"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	write(t, root, "parts/rules.yaml", "rules:"+rules)
-	write(t, root, "parts/terms.yaml", "terms: { Cart: { is: A basket. } }")
-	if out, err := runIn(root, "check"); err != nil || out != "ok: 3 terms, 1 rules\n" {
+	write(t, root, "parts/sales.yaml", "is: From the cart to the payment.\nrules:"+rules)
+	write(t, root, "parts/carts.yaml", "is: Before the order.\nterms: { Cart: { is: A basket. } }")
+	if out, err := runIn(root, "check"); err != nil || out != "ok: 3 terms, 1 rules, 0 untested\n" {
 		t.Fatalf("err %v, out:\n%s", err, out)
 	}
 
-	for text, want := range map[string]string{
-		"terms: { Item: { is: Twin. } }":    `terms.yaml: "Item" is already in`,
-		"rules: { ORD-1: { text: Twin. } }": `terms.yaml: "ORD-1" is already in`,
-		"docs: [x]":                         "terms.yaml",
-		"terms: { Cart: { is: } }":          "terms.yaml: terms → Cart → is has no value",
+	for name, want := range map[string]string{
+		"": "`norm context NAME` gives a topic, a term or a rule.\n" + `
+## norm
+
+Terms: Item, Order
+Rules: 0
+
+## carts
+
+Before the order.
+
+Terms: Cart
+Rules: 0
+
+## sales
+
+From the cart to the payment.
+
+Rules: 1
+`,
+		"Carts": "# carts\n\nBefore the order.\n\n## Terms\n\n- Cart: A basket.\n",
+		"sales": "# sales\n\nFrom the cart to the payment.\n\n## Must hold\n\n" +
+			"- ORD-1. While sales are frozen, no order is active. (never Order: freeze is on and status is active)\n",
 	} {
-		write(t, root, "parts/terms.yaml", text)
+		args := []string{"context"}
+		if name != "" {
+			args = append(args, name)
+		}
+		if out, err := runIn(root, args...); err != nil || out != want {
+			t.Errorf("context %q: err %v, out:\n%s", name, err, out)
+		}
+	}
+
+	for text, want := range map[string]string{
+		"is: x\nterms: { Item: { is: Twin. } }":     `carts.yaml: "Item" is already in`,
+		"is: x\nrules: { ORD-1: { text: Twin. } }":  `"ORD-1" is already in`,
+		"is: x\ndocs: [x]":                          "carts.yaml",
+		"is: x\nterms: { Cart: { is: } }":           "carts.yaml: terms → Cart → is has no value",
+		"terms: { Cart: { is: A basket. } }":        "carts.yaml: no `is`",
+		"is: x\nterms: { Carts: { is: Baskets. } }": `carts.yaml: the topic has the name of the term "Carts"`,
+	} {
+		write(t, root, "parts/carts.yaml", text)
 		if _, err := runIn(root, "check"); err == nil || errors.Is(err, errProblems) || !strings.Contains(err.Error(), want) {
 			t.Errorf("%s: got %v", text, err)
 		}
+	}
+}
+
+func TestCheckReadsWhatATopicIs(t *testing.T) {
+	root := project(t, "include: [parts.yaml]\n"+good, goodDoc, goodTest, goodCode)
+	write(t, root, "parts.yaml", "is: The purchase flow.\nterms: { Cart: { is: A basket., banned: [purchase] } }")
+	if out, err := runIn(root, "check"); !errors.Is(err, errProblems) || !strings.Contains(out, `topic "parts": "purchase" is banned, use "Cart"`) {
+		t.Fatalf("err %v, out:\n%s", err, out)
+	}
+}
+
+func TestATermCanHaveTheNameOfTheMainFile(t *testing.T) {
+	norm := strings.Replace(good, "terms:", "terms:\n  Norm: { is: The agreed price. }", 1)
+	if out, err := runNorm(t, norm, goodDoc, goodTest, "context", "norm"); err != nil || !strings.HasPrefix(out, "# Norm\n\nThe agreed price.") {
+		t.Fatalf("err %v, out:\n%s", err, out)
+	}
+}
+
+func TestATopicListsItsRulesByNumber(t *testing.T) {
+	norm := good + "  ORD-10: { text: Ten. }\n  ORD-2: { text: Two. }\n  ORD-2.1: { text: Two and one. }\n"
+	out, err := runNorm(t, norm, goodDoc, goodTest, "context", "norm")
+	if err != nil {
+		t.Fatal(err)
+	}
+	at := -1
+	for _, id := range []string{"ORD-1. ", "ORD-2. ", "ORD-2.1. ", "ORD-10. "} {
+		next := strings.Index(out, "- "+id)
+		if next <= at {
+			t.Fatalf("%s is out of order:\n%s", id, out)
+		}
+		at = next
 	}
 }
 
@@ -620,7 +686,7 @@ func TestCheckAcceptsANormWithoutRules(t *testing.T) {
 	}
 	norm = strings.Replace(norm, ", mark: 'rules\\([^)]*\\)'", "", 1)
 	out, err = runNorm(t, norm, goodDoc, "// utf-8", "check")
-	if err != nil || out != "ok: 2 terms, 0 rules\n" {
+	if err != nil || out != "ok: 2 terms, 0 rules, 0 untested\n" {
 		t.Fatalf("err %v, out:\n%s", err, out)
 	}
 }
