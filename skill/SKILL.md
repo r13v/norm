@@ -1,0 +1,58 @@
+---
+name: norm
+description: Read and maintain norm.yaml, the file with the terms, rules and lifecycles of a project. The `norm` CLI checks it against the documents, tests and code. Use before you change code or write a spec in a project that has a norm.yaml, when a rule or a term changes, or when the user asks to start a norm.
+---
+
+# Norm: guide for agents
+
+The norm is `norm.yaml` and the files that it includes. It contains the terms, rules and lifecycles of a project. Each rule has an ID, such as `ORD-1`. Tests and documents refer to a rule by its ID.
+
+## Before a change
+
+1. For each file that you will change, run `norm context <file>`. It prints the terms whose code is in the file, and the rules that the tests of the file name. A folder also works.
+2. Run `norm context`. It prints the topics and their terms.
+3. For each topic or term of the task, run `norm context <name>`, for example `norm context orders` or `norm context "Order line"`. A new file has no tests, so step 1 finds no rules for it.
+4. If a rule ends in `…`, run `norm context <ID>`. It prints the full rule, its terms and the tests that name it.
+
+Run each `norm context` command separately from commands that print other files. Your tool can cut a long output, and the cut part can contain a rule.
+
+If the output says "No term names its code, and no test of it names a rule", a rule can still apply. Read the topic.
+
+If the task contradicts a rule, stop. Give the user the ID and the text of the rule, and ask which one to change: the task or the rule.
+
+## After a change
+
+1. For each rule that the change affects, make sure that a test proves it. Put the ID in the test in the format that `mark` in `norm.yaml` defines, for example `test("a closed order refuses an item [ORD-1]", …)`.
+2. If a rule, a term or a lifecycle changed, update the norm in the same change.
+3. Run `norm check`. If it reports banned words on lines that you did not change, run `norm check -since main`.
+4. Correct each reported problem.
+
+`norm check` finds the ID in a test. It does not run the test and does not know what the test proves.
+
+## Writing the norm
+
+Before you edit the norm, run `norm skill references/norm-yaml.md`. It describes all fields and all problems that `norm check` reports.
+
+- **Term**: add a word that has a special meaning in the project. In `is`, write what the thing is, in one or two sentences. Do not describe the code.
+- **Rule**: write one statement that must always be true and that a test can prove. Include the exception or the edge case. Do not describe the implementation.
+- **`banned`**: add a word that is wrong everywhere in the project. If the word is correct for another thing, add it to `avoid`.
+- **Lifecycle**: add one only when several events change the same state.
+- **ID**: do not use the ID of a deleted rule again. Old tests and documents can still name it.
+- **Documents**: write the ID of the rule, not its text.
+- **`untested`**: use it only when a test cannot prove the rule. Write the reason.
+
+## Starting a norm
+
+1. Read the glossary, the specs, the decision records, the code comments and the test names of the project.
+2. Create `norm.yaml` with `docs`, `tests` and `code`.
+3. Add five to ten terms.
+4. Add the rules that the code does not make clear. Move their text from the documents to the norm, and leave the ID in the document.
+5. Add the ID of each rule to the tests that prove it.
+6. If the code contradicts a rule, ask the user which one is correct.
+7. Run `norm check` and correct the problems until it prints `ok`.
+8. Add `norm check` to the CI.
+9. Add this text to `AGENTS.md` or `CLAUDE.md`:
+
+```markdown
+The rules and terms of this project are in `norm.yaml`. Before you change a file, run `norm context <file>`. After the change, run `norm check`. For more instructions, run `norm skill`.
+```

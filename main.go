@@ -10,20 +10,38 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 )
 
-const usage = `usage:
-  norm check       [-root DIR] [-norm FILE] [-since REV]
-  norm context     [-root DIR] [-norm FILE] [TOPIC|TERM|RULE|PATH]
-  norm transitions [-root DIR] [-norm FILE] TERM
+const usage = `norm - the terms, rules and lifecycles of a project in one file, checked against its docs, tests and code
 
--root is the project directory (default "."), -norm its model (default ROOT/norm.yaml).
-context without a name prints the map: the topics and their terms. For a file or a folder, a path
-from the project directory, it prints the terms of its code and the rules of its tests.
-With -since, banned words in documents and code count only on the lines changed since the
-branch left the Git revision REV.
+Before a change:
+  norm context                     Print the map: the topics and their terms
+  norm context src/orders          What to know before you change this file or folder: its terms and rules
+  norm context orders              One topic: its definitions and rules
+  norm context "Order line"        One term: definition, links, lifecycle, rules, code and who uses it
+  norm context ORD-1               One rule, its terms and the tests that name it
+
+After a change:
+  norm check                       Compare the norm with the documents, the tests and the code
+  norm check -since main           The same, but banned words count only on the lines changed since main
+
+More:
+  norm transitions TERM            The lifecycle of a term as JSON, for a test that replays it
+  norm skill                       The guide for agents: how to use, write and start a norm
+  norm skill references/norm-yaml.md
+                                   All fields of norm.yaml, and what check reports
+
+Flags of check, context and transitions, before the name:
+  -root DIR                        The project, default "."
+  -norm FILE                       Its norm, default ROOT/norm.yaml
+
+Exit code: 0 clean, 1 check found problems, 2 the command could not run.
+No norm.yaml yet? "norm skill" has a section "Starting a norm".
 `
+
+var errUsage = errors.New("wrong command, run `norm` for the usage")
 
 var errProblems = errors.New("the norm has problems")
 
@@ -39,16 +57,20 @@ func main() {
 }
 
 func run(args []string, out io.Writer) error {
-	if len(args) == 0 {
-		return errors.New(usage)
+	if len(args) == 0 || slices.Contains([]string{"help", "-h", "-help", "--help"}, args[0]) {
+		fmt.Fprint(out, usage)
+		return nil
 	}
 
 	flags := flag.NewFlagSet("norm", flag.ContinueOnError)
-	flags.Usage = func() { fmt.Fprint(flags.Output(), usage) }
+	flags.SetOutput(io.Discard) // main prints the error
 	root := flags.String("root", ".", "")
 	path := flags.String("norm", "", "")
 	since := flags.String("since", "", "")
-	if err := flags.Parse(args[1:]); err != nil {
+	if err := flags.Parse(args[1:]); errors.Is(err, flag.ErrHelp) {
+		fmt.Fprint(out, usage)
+		return nil
+	} else if err != nil {
 		return err
 	}
 	if *path == "" {
@@ -59,14 +81,18 @@ func run(args []string, out io.Writer) error {
 	case args[0] == "check" && flags.NArg() == 0:
 		return check(*root, *path, *since, out)
 	case *since != "":
-		return errors.New(usage)
+		return errUsage
+	case args[0] == "skill" && flags.NArg() <= 1:
+		text, err := Skill(flags.Arg(0))
+		fmt.Fprint(out, text)
+		return err
 	case args[0] == "context" && flags.NArg() <= 1:
 		return printContext(*root, *path, flags.Arg(0), out)
 	case args[0] == "transitions" && flags.NArg() == 1:
 		return printTransitions(*path, flags.Arg(0), out)
 	}
 
-	return errors.New(usage)
+	return errUsage
 }
 
 func check(root, path, since string, out io.Writer) error {
