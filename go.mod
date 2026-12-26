@@ -8,3 +8,6 @@ require (
 	github.com/odvcencio/gotreesitter v0.59.0
 	github.com/tailscale/hujson v0.0.0-20261214173757-8cf2fc3ee7af
 )
+
+// The dependencies of the evals contain Go files.
+ignore ./evals

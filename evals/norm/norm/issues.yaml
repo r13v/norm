@@ -1,0 +1,24 @@
+is: What is wrong with the values, where it shows, and what a submit does with it.
+terms:
+  Stored issue:
+    is: An issue from the application, by `setIssues` or by `validate` of an action, that lives beside the issues of the schema.
+    avoid: [schema issue]
+    code: ["src/form-issues.ts#FormIssueStore"]
+  Error summary:
+    is: The list of the issues that no enabled generated field can take the focus for.
+  Submit action:
+    is: One named way to submit a form, with its own `validate` and `onSubmit`.
+    code: ["src/form-submission.ts#createFormSubmissionRuntime"]
+rules:
+  ISS-1: A stored issue goes away when the value at its path changes.
+  ISS-2: A stored issue never hides or replaces an issue of the schema at the same path.
+  ISS-3: The issues of a row follow the row to its new index. The issues of a removed row go with it.
+  ISS-4: A stored issue of an array itself, or of a parent of the array, stays when an array action adds, moves or removes rows, although the value at its path changed.
+  ISS-5: A stored issue cannot use the path `root`, which RHF keeps for itself.
+  FOC-1: After an invalid submit the focus goes to the first mounted field with an issue, in the order in which the fields were registered.
+  FOC-2: When that first field cannot take the focus, for example because it is disabled, the focus goes to the error summary and not to the next field with an issue.
+  FOC-3: An issue of a group or of an array row does not focus a field inside it.
+  SUB-1: A submit first removes all stored issues, those of `setIssues` included.
+  SUB-2: Only one submit runs at a time. A second one resolves as not accepted with the reason `pending`.
+  SUB-3: A disabled form refuses a native submit and `form.submit` alike.
+  SUB-4: Any rejection of `onSubmit` is a failed submit, also one with a falsy value.

@@ -1,0 +1,21 @@
+is: What a form is made of, and the choices that its fields offer.
+terms:
+  Form definition:
+    is: The schema, the tree of the generated UI and the update policy of a form, fixed by one kit.
+    avoid: [schema]
+    code: ["src/types.ts#FormDefinition"]
+  Form binding:
+    is: The object that `kit.useForm` returns. It is one and the same for the life of the hook.
+    code: ["src/form-kit-types.ts#FormBinding"]
+  Options resolver:
+    is: The function that gives a field its choices, often from a request.
+    code: ["src/types.ts#FieldOptionsResolver"]
+rules:
+  DEF-1: A form keeps the definition and the default values of its first render.
+  DEF-2: A definition, a binding and an action work only with the kit that made them.
+  DEF-3: The `required` of a field is only for the UI. Only the schema decides what is valid.
+  DEF-4: A callback of the update policy reads the context from the transaction, never from a React closure.
+  OPT-1: An options resolver runs again only when a value or a context entry that it read has changed.
+  OPT-2: A field never shows options beside inputs that did not produce them. When an input changes, the list is empty from that same render until the new options arrive.
+  OPT-3: The result of an outdated request is dropped, and its signal is aborted.
+  OPT-4: A resolver that rejects gives an empty list and no error of the form. A resolver that returns something else than an array throws.

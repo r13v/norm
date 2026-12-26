@@ -1,0 +1,134 @@
+{
+	"history-core": {
+		"done": [
+			"managed value history groups control edits, navigates, truncates redo, and enforces retention",
+			"managed value history uses zero grouping and zero retention as explicit opt-outs",
+			"managed value history seeks retained positions and clears navigation at current values",
+			"managed value history reports cancelled and transformed restores without corrupting navigation",
+			"managed value history keeps a committed navigation when asynchronous middleware fails",
+			"managed value history rejects a cancelled navigation with the failure of its middleware",
+			"managed value history exports independent snapshots and installs a validated journal",
+			"managed value history installs journal branches when its current entry equals live values",
+			"managed value history retains structured values independently of later live mutation",
+			"managed value history rejects operations that cannot address a retained position",
+			"managed value history notifies subscribers once per snapshot change and stops after release",
+			"managed value history keeps retention and navigation consistent for an unbounded journal"
+		],
+		"rule": [
+			"managed value history turns raw value divergence into a non-undoable boundary"
+		]
+	},
+	"history-changed": {
+		"done": [
+			"managed value history groups control edits, navigates, truncates redo, and enforces retention",
+			"managed value history uses zero grouping and zero retention as explicit opt-outs",
+			"managed value history seeks retained positions and clears navigation at current values",
+			"managed value history turns raw value divergence into a non-undoable boundary",
+			"managed value history keeps a committed navigation when asynchronous middleware fails",
+			"managed value history exports independent snapshots and installs a validated journal",
+			"managed value history installs journal branches when its current entry equals live values",
+			"managed value history rejects malformed and oversized journals but permits invalid editable input",
+			"managed value history notifies subscribers once per snapshot change and stops after release",
+			"managed value history keeps retention and navigation consistent for an unbounded journal",
+			"history React Hook Form integration publishes navigation state through the React history hook",
+			"history React Hook Form integration records an edit of an array row field and keeps its previous values",
+			"history React Hook Form integration restores optional top-level keys and generated array structure",
+			"history React Hook Form integration preserves touched and errors while recalculating dirty from defaults"
+		],
+		"rule": [
+			"managed value history reports cancelled and transformed restores without corrupting navigation"
+		]
+	},
+	"persistence-start": {
+		"done": [
+			"form persistence middleware observes raw and managed edits, then coalesces them into the latest save",
+			"form persistence middleware serializes in-flight writes and saves a newer edit afterward",
+			"form persistence middleware clears storage without changing input and recreates it after the next edit",
+			"form persistence middleware surfaces failures without rolling back input and retries on demand",
+			"form persistence middleware refuses operations that contradict the current persistence phase",
+			"form persistence middleware rejects a restore requested after an unrestored form started saving",
+			"form persistence middleware requires an attached form handle before observing values",
+			"form persistence middleware stops publishing snapshots after a listener releases its subscription"
+		],
+		"rule": [
+			"form persistence middleware saves at once when it starts after a failed restore",
+			"form persistence middleware keeps local input when it changes during an asynchronous load",
+			"persistence React Hook Form integration starts without writing a baseline that reset replaced"
+		]
+	},
+	"persistence-unmount": {
+		"done": [
+			"persistence React Hook Form integration restores once in Strict Mode and publishes the current snapshot",
+			"persistence React Hook Form integration reports an automatic restore failure through the hook snapshot",
+			"persistence React Hook Form integration saves edits made while no persistence hook was mounted",
+			"persistence React Hook Form integration releases RHF observation on unmount without discarding a scheduled save"
+		],
+		"rule": [
+			"persistence React Hook Form integration reports a conflict for edits made after the last hook unmounts during restore",
+			"persistence React Hook Form integration saves the last observed input when a scheduled save outlives the last hook"
+		]
+	},
+	"persistence-clear": {
+		"done": [
+			"form persistence middleware clears storage without changing input and recreates it after the next edit",
+			"form persistence middleware refuses operations that contradict the current persistence phase"
+		],
+		"rule": [
+			"form persistence middleware clears after a failed restore and becomes idle",
+			"form persistence middleware writes nothing after a clear that a scheduled save preceded"
+		]
+	},
+	"issues-follow-rows": {
+		"done": [
+			"managed array reconciliation moves external issues with the selected person",
+			"managed array reconciliation keeps an external issue with the same person after a generated remove of a previous row"
+		],
+		"rule": [
+			"managed array reconciliation clears external issues of fields that the update policy changes"
+		]
+	},
+	"focus-first-issue": {
+		"done": [
+			"submit actions and external issues runs the selected action and its validator",
+			"submit actions and external issues shows external issues immediately and clears them on edit",
+			"submit actions and external issues clears only external issues and keeps schema and child errors",
+			"submit actions and external issues keeps a schema issue that setIssues adds to before a render",
+			"submit actions and external issues focuses the summary when the issue field is not registered",
+			"submit actions and external issues does not capture validate failures or schema issues as submission errors",
+			"form.submit resolves invalid with the schema issues",
+			"form.submit resolves invalid with the action issues",
+			"form focus and error summary focuses the error summary when no generated control owns the issue",
+			"form focus and error summary summarizes hidden fields whose paths overlap RHF error metadata",
+			"form focus and error summary does not lose schema errors for a top-level root field",
+			"form focus and error summary leaves invalid focus order to RHF registration order"
+		],
+		"rule": [
+			"form focus and error summary falls back to the summary when RHF cannot focus its first error"
+		]
+	},
+	"options-reload": {
+		"done": [
+			"useFieldOptions tracks accessed values and context and ignores stale results",
+			"useFieldOptions restarts when a dependency changes before it is read after await",
+			"useFieldOptions falls back to an empty list when a resolver rejects",
+			"useFieldOptions restarts when a non-proxyable context value changes"
+		],
+		"rule": [
+			"useFieldOptions never returns options beside inputs that did not produce them",
+			"useFieldOptions clears resolved options when the resolver changes"
+		]
+	},
+	"after-update": {
+		"done": [
+			"value middleware coordinator publishes the managed pipeline without changing its asynchronous result",
+			"value middleware coordinator adjusts a proposal before middleware and observes the final commit",
+			"value middleware coordinator rejects nested updates from either definition hook",
+			"value middleware coordinator rejects asynchronous hooks at their synchronous boundaries",
+			"value middleware coordinator commits an unchanged transaction when middleware erases every patch"
+		],
+		"rule": [
+			"value middleware coordinator aggregates middleware and afterUpdate failures after commit",
+			"value middleware coordinator aggregates asynchronous middleware and afterUpdate failures"
+		]
+	}
+}

@@ -1,0 +1,6 @@
+include: ["norm/*.yaml"]
+docs: ["README.md"]
+code: ["src/**/*.ts", "src/**/*.tsx"]
+tests:
+  - files: "src/**/*.test.{ts,tsx}"
+    mark: '\[[A-Z]+-[^\]]*\]'
