@@ -26,7 +26,19 @@ You need Go, [mise](https://mise.jdx.dev) and Claude Code with a login. A run of
 
 ## Results
 
-Screening, 2026-12-27, Claude Opus 5.6 with medium effort, one run of each task in the arm `none`: the agent broke the rule in 9 of 10 tasks and wrote a working function in all of them. The tenth task, validation by `mode`, is removed. The three arms are not compared yet.
+Screening, 2026-12-27, Claude Opus 5.6 with medium effort, one run of each task in the arm `none`: the agent broke the rule in 9 of 10 tasks and wrote a working function in all of them. The tenth task, validation by `mode`, is removed.
+
+Comparison, 2026-12-27, the same agent, one run of each of the 9 tasks in the arms `md` and `norm`:
+
+| Arm | Rule kept | Function works | List price a run | Median time |
+|---|---|---|---|---|
+| `none` (screening) | 0 of 9 | 9 of 9 | | |
+| `md` | 9 of 9 | 9 of 9 | $0.70 | 101 s |
+| `norm` | 9 of 9 | 8 of 9 | $0.75 | 103 s |
+
+- Written rules help: without them the agent broke each of these rules. The tasks were selected for that.
+- This set shows no advantage of `norm` over Markdown. Both arms are at the maximum, so it cannot show one.
+- The one failure is a fault of the check. The agent measured time with `performance.now()`, and the hidden test moves only `Date.now()`. With a test that moves both clocks, the same code passes. The request now names the clock; the task has not run again.
 
 ## Files
 
