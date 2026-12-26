@@ -1,0 +1,31 @@
+is: How a change of values goes from its source through the update policy to React Hook Form (RHF).
+terms:
+  Managed update:
+    is: A change of values that goes through the coordinator before it reaches RHF. A generated control, an array action, `form.update` and a restore make one; a direct call of `form.api` does not.
+    avoid: [raw update]
+    code: ["src/value-middleware.ts#createValueCoordinator"]
+  Transaction:
+    is: The proposal of one managed update, with the values before and after, the patches, the source and the context.
+    code: ["src/value-middleware.ts#ValueTransaction"]
+  Middleware:
+    is: A synchronous function of the definition that forwards, changes or cancels a transaction.
+    code: ["src/value-middleware.ts#FormMiddleware"]
+  Commit:
+    is: The write of a transaction to RHF.
+    code: ["src/managed-commit.ts#commitManagedTransaction"]
+rules:
+  UPD-1: The next values of a transaction always come from its patches. A middleware cannot commit values that its patches do not produce.
+  UPD-2: The order is beforeUpdate, the writes for hidden fields, middleware before `next`, the commit, middleware after `next` in reverse order, afterUpdate.
+  UPD-3: A recipe that produces no patches makes no transaction. No hook and no middleware runs.
+  UPD-4: A middleware calls `next` synchronously and at most once. A return without `next` cancels the transaction.
+  UPD-5: An error after the commit never rolls the values back.
+  UPD-6: afterUpdate runs after every commit, also when a middleware throws after the commit. When both fail, the update throws an AggregateError with both errors, the one of the middleware first.
+  UPD-7: When afterUpdate fails and the middleware returned a promise, the update does not throw. The failure rejects the promise in `result`, together with the error of that promise when it rejects too.
+  UPD-8: The hooks beforeUpdate and afterUpdate are synchronous. A promise from one of them is an error.
+  UPD-9: No update starts while another transaction is active.
+  UPD-10: Whether an update is committed comes from the commit itself, never from what a middleware returns.
+  UPD-11: An update cannot remove a top-level key, only set it to undefined. A restore can remove one.
+  VAL-1: A managed update validates by the same `mode` and `reValidateMode` as a native input. Before the first submit `mode` decides, after it `reValidateMode`.
+  VAL-2: In the mode `all` every managed update validates, also after a submit with another `reValidateMode`.
+  VAL-3: One validation run covers all paths that an update changed.
+  VAL-4: In the mode `onTouched` an update validates only when one of its changed fields or its source field is touched.

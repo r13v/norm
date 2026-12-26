@@ -1,0 +1,15 @@
+is: What happens to the value of a field when the field hides.
+terms:
+  Hidden field:
+    is: A field whose own or inherited `visible` is false. It does not render, and the schema still validates it.
+  Hidden write:
+    is: The value that `whenHidden` gives a field when an edit hides it.
+    code: ["src/value-middleware.ts#HiddenFieldWrite"]
+rules:
+  HID-1: A hidden field keeps its value, unless its `whenHidden` says otherwise.
+  HID-2: A hidden write belongs to the transaction of the edit that hid the field, with the source of that edit. One undo takes both back.
+  HID-3: A field gets at most one hidden write in a transaction, also when a later write shows it again.
+  HID-4: A field that was hidden before the edit gets no hidden write, and neither does one that a change of the context hides.
+  HID-5: A restore makes no hidden writes, because it brings back complete values.
+  HID-6: An array action makes no hidden writes in the fields of its own array.
+  HID-7: A descendant cannot override a hidden, disabled or read-only parent.

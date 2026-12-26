@@ -1,0 +1,17 @@
+is: The generated rows of an array and the actions that change them.
+terms:
+  Generated array:
+    is: An array of objects whose rows the form renders with add, move and remove actions.
+    code: ["src/generated-array.ts#getMutableArrayValue"]
+  Reconcile:
+    is: The action that makes the rows of a generated array match a list of selected keys.
+    code: ["src/array-reconcile.ts#reconcileGeneratedArray"]
+rules:
+  ARR-1: A row keeps its RHF row ID when it moves or when another row goes away. Only a restore may give new ones.
+  ARR-2: A managed update cannot change the number of rows of another mounted generated array. It fails before the commit.
+  ARR-3: Middleware cannot change the length or the order of the array beyond the action itself.
+  ARR-4: An array inside a row follows its row. The arrays of a removed row are not checked.
+  ARR-5: An action at an index outside the array is a RangeError, not a silent no-op.
+  ARR-6: Reconcile with the keys that the array already has, in the same order, makes no transaction.
+  ARR-7: Reconcile checks the keys and creates all new rows before the first row changes, so a failure leaves the values as they were.
+  ARR-8: Two new rows never share an object, also when `itemDefault` is one object.

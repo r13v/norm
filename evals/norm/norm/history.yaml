@@ -1,0 +1,25 @@
+is: Undo and redo of managed updates.
+terms:
+  Position:
+    is: One complete copy of the values that undo and redo can reach.
+    avoid: [event, patch]
+  Group:
+    is: Consecutive control edits of one path that share one position.
+  Boundary:
+    is: A new start of the history. The current values are its only position, so undo cannot pass it.
+  Journal:
+    is: All positions and the current index, exported to another form in memory.
+    code: ["src/history/history.ts#HistoryJournal"]
+rules:
+  HIS-1: An update that leaves the values equal adds no position.
+  HIS-2: A new managed update after an undo removes the positions that redo could reach.
+  HIS-3: An edit joins the group when it comes at most `groupWindow` after the previous edit of the group, so a group can last longer than the window.
+  HIS-4: The history does not see a direct change by `form.api`. At the next managed update or history operation, values that differ from the current position become a boundary first.
+  HIS-5: A restore of another feature, such as persistence, is a boundary.
+  HIS-6: When middleware changes the values of an undo, redo or seek, the result becomes a new position at the end. The positions that redo could reach from the current one go away.
+  HIS-7: A changed undo, redo or seek whose result equals the values before it adds no position and keeps the index.
+  HIS-8: A cancelled undo, redo or seek leaves the index where it was.
+  HIS-9: The history records the final values of the commit, also when a later middleware changed them or threw after the commit.
+  HIS-10: A history operation keeps the errors and the touched state of RHF.
+  HIS-11: While a history operation runs, another one is `unavailable`.
+  HIS-12: A journal does not have to pass the schema, because a position can hold unfinished input.

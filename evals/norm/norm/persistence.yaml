@@ -1,0 +1,26 @@
+is: The draft of a form that survives a reload.
+terms:
+  Draft:
+    is: The stored copy of the values of a form, without errors, touched state and history.
+    avoid: [snapshot, journal]
+  Adapter:
+    is: The storage of the application with load, save and remove for one key.
+    code: ["src/persistence/persistence.ts#FormPersistenceAdapter"]
+  Conflict:
+    is: The outcome of a restore during which the user changed the values.
+  Autosave:
+    is: The delayed save of each change while persistence is active.
+rules:
+  PER-1: A restore never overwrites an edit made while the draft was loading. It ends in a conflict.
+  PER-2: A conflict is found also when the last hook unmounts while the draft is loading, so the form is observed until the restore settles.
+  PER-3: A save that is scheduled or running when the last hook unmounts still saves the last observed values.
+  PER-4: A start after a conflict or after a failed restore saves the current values at once, without the delay.
+  PER-5: A normal start saves nothing when the values equal the current default values. These are the ones of the last `form.api.reset(values)`, not those of the first render.
+  PER-6: A normal start with values that differ from the current defaults saves them after the usual delay.
+  PER-7: Autosave sees every change of the values, a direct one by `form.api` included.
+  PER-8: Saves run one after another. A change during a save is saved afterwards.
+  PER-9: A clear does not change the values of the form, and nothing writes the draft again before the next edit.
+  PER-10: A clear after a failed restore returns persistence to the phase `idle`.
+  PER-11: A failure of the storage never changes the values, and there is no retry in the background.
+  PER-12: A restored draft does not have to pass the schema. A restore clears the errors and the touched state and does not validate.
+  PER-13: A migrated draft and one that middleware changed are saved again at once.
