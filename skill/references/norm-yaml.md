@@ -1,24 +1,29 @@
 # The norm file
 
-`norm.yaml` lies in the root of the project. An unknown, repeated or empty key is an error, so a slip cannot hide a rule. Put a text in quotes when it has a colon with a space after it, or a comma inside `{ … }`. All globs are from the project root, except `include`, which starts at the folder of `norm.yaml`. A glob that matches no file is an error too.
+Put `norm.yaml` in the root of the project.
+
+- An unknown, repeated or empty key is an error.
+- A glob that matches no file is an error.
+- The globs of `include` start at the folder of `norm.yaml`. All other globs start at the project root.
+- If a text contains a colon and a space, put it in quotes. If a text inside `{ … }` contains a comma, put it in quotes.
 
 ```yaml
-include: ["norm/*.yaml"]          # topics, see below
+include: ["norm/*.yaml"]          # topics
 docs: ["README.md", "docs/**/*.md"]
 code: ["src/**/*.ts"]             # Go, Python and TypeScript
 tests:
   - files: "src/**/*.test.ts"
     mark: '\[[A-Z]+-[^\]]*\]'     # where a test names its rules: "Closing is final [ORD-1]"
 
-except:                           # an exception that allows nothing is an error
+except:
   - { word: purchase, in: "src/migrations/*", because: A migration keeps old names. }
   - { word: purchase, phrase: purchase department, because: The name of a team. }
 
 terms:
   Order:
     is: What one customer buys at once.
-    banned: [purchase]            # wrong everywhere: check reports it
-    avoid: [cart, invoice]        # wrong for an order, right for something else: only context shows it
+    banned: [purchase]            # wrong everywhere, check reports it
+    avoid: [cart, invoice]        # wrong for an order only, check does not report it
     code: ["src/order.ts#Order", "src/order.ts#Order.close"]
   Item:
     is: One product in an order.
@@ -37,12 +42,12 @@ rules:
 
 | Field | Meaning |
 |---|---|
-| `include` | Files of topics. |
-| `docs` | Documents to check for banned words and rule IDs. Code blocks are skipped. |
-| `code` | Source files. Norm parses them itself, there is nothing to install or to build before. |
+| `include` | Globs of the topic files. |
+| `docs` | Documents. `check` searches them for banned words and rule IDs, except in code blocks. |
+| `code` | Source files. Norm parses them, no other tool is necessary. |
 | `tests[].files` | One glob of test files. |
-| `tests[].mark` | A regular expression of the place where a test names its rules, so an ID in a comment proves nothing. Without it, an ID anywhere in the file counts. |
-| `except[]` | Allows a banned `word` in the files `in`, inside a `phrase`, or both. `because` is required. |
+| `tests[].mark` | A regular expression for the place of the IDs in a test. An ID in another place, such as a comment, does not count. Without `mark`, an ID anywhere in the file counts. |
+| `except[]` | Allows a banned `word` in the files of `in`, inside a `phrase`, or both. `because` is required. An exception that allows nothing is an error. |
 
 ## Terms
 
@@ -51,34 +56,36 @@ At least one term is required.
 | Field | Meaning |
 |---|---|
 | `is` | The definition. Required. |
-| `banned` | Words that are wrong everywhere: in the norm, the documents and the code. |
-| `avoid` | Words that are wrong for this term only. `norm context` shows them, `check` does not search for them. |
-| `links` | Name of the link → `{ to: Term, count: "1" }`. `count` is `1`, `0..1`, `0..n` or `1..n`, in quotes. |
-| `code` | Symbols that implement the term, as `path#Name` or `path#Type.member`, in Go also `path#Type.Method`. Each must exist. |
-| `lifecycle` | See below. |
+| `banned` | Words that are wrong in the norm, the documents and the code. |
+| `avoid` | Words that are wrong for this term only. `norm context` prints them, `check` does not search for them. |
+| `links` | The name of each link and its value `{ to: Term, count: "1" }`. `count` is `1`, `0..1`, `0..n` or `1..n`, in quotes. |
+| `code` | Symbols that implement the term, as `path#Name` or `path#Type.member`. In Go, a method is `path#Type.Method`. Each symbol must exist. |
+| `lifecycle` | The states and events of the term. See "Lifecycle". |
 
 ## Rules
 
-An ID is two or more capital letters, a dash and a number: `ORD-1`, `ORD-1.2`. A rule is only its text, or an object:
+An ID is two or more capital letters, a dash and a number: `ORD-1`, `ORD-1.2`. The value of a rule is its text, or an object with these fields:
 
 | Field | Meaning |
 |---|---|
-| `text` | One thing that must always hold, in at most 60 words. A longer one is several rules. |
-| `about` | Terms that the text does not name itself. |
-| `never` | A forbidden state of one lifecycle, see below. |
+| `text` | One statement that must always be true, in at most 60 words. Split a longer text into several rules. |
+| `about` | Terms of the rule that the text does not name. |
+| `never` | A forbidden state of one lifecycle. See "Lifecycle". |
 | `untested` | The reason why no test names the rule. |
 
-`check` reports
+`check` reports:
 
-- a rule that no test names and that has no `untested`, and a rule that has both;
+- a rule that no test names and that has no `untested`;
+- a rule that has `untested` and that a test names;
 - a test, a document or a rule that names a rule which does not exist;
-- a document that states a rule as `- ORD-1. …`: the text lives in the norm, other places give the ID;
+- a line of a document that states a rule, such as `- ORD-1. A closed order …`;
 - a banned word;
-- a link or a rule about an unknown term, and a missing symbol of `code`.
+- a link or a rule that refers to an unknown term;
+- a symbol of `code` that does not exist.
 
 ## Topics
 
-When the file grows, keep the settings in `norm.yaml` and give each part of the project its own file. With `include: ["norm/*.yaml"]`, this is `norm/billing.yaml`:
+When `norm.yaml` is long, move the terms and rules of each part of the project to a file of its own. Keep the settings in `norm.yaml`. Example of `norm/billing.yaml` with `include: ["norm/*.yaml"]`:
 
 ```yaml topic
 is: From the closed order to the money on the account.
@@ -89,11 +96,16 @@ rules:
   BIL-1: An invoice never changes after it was sent.
 ```
 
-The file is the topic `billing`. It has `is` (required), `terms` and `rules`, nothing else. A term or a rule in two files is an error, and so is a topic with the name of a term.
+The name of the file is the name of the topic, here `billing`. The file can contain only `is` (required), `terms` and `rules`.
+
+These are errors:
+
+- the same term or rule in two files;
+- a topic with the name of a term.
 
 ## Lifecycle
 
-Some rules say that a state must never occur. Norm can find out whether it can. Give the term a **lifecycle**: its variables at the start, and what each event changes. Then say in the rule which state is forbidden:
+Use a lifecycle to check a rule that forbids a state. In `start`, give the first value of each variable. In `events`, write what each event changes. In `never` of the rule, write the forbidden state:
 
 ```yaml
 terms:
@@ -103,13 +115,13 @@ terms:
       start: { status: none, freeze: "off" }
       replay: src/order.test.ts
       events:
-        open:                                # the first case that fits applies
+        open:                                # the first case that matches applies
           - { when: { status: none, freeze: "off" }, set: { status: active } }
           - { when: { status: none }, set: { status: paused } }
         freeze sales:
           - { when: { status: active }, set: { status: paused, freeze: "on" } }
           - { set: { freeze: "on" } }
-        resume:                              # no case fits: nothing changes
+        resume:                              # if no case matches, nothing changes
           - { when: { status: paused }, set: { status: active } }
 
 rules:
@@ -118,32 +130,36 @@ rules:
     never: { Order: { freeze: "on", status: active } }
 ```
 
-`check` tries every order of the events and shows a shortest way to break the rule:
+`check` tries all orders of the events. If an order reaches the forbidden state, `check` prints a shortest one:
 
     rule ORD-4 breaks: (freeze: off, status: none) → freeze sales → open → resume → (freeze: on, status: active)
 
-Now decide who is wrong: the rule, or the event `resume`.
+Then correct the rule or the event `resume`.
 
-- A list gives several values: `status: [active, paused]`. In `start` it gives several start states.
-- Values are text: put numbers and `true` in quotes.
-- `check` also reports a case that can never apply and a value that a variable never has.
-- A rule about the past needs a variable that remembers it: "a cancelled order never ships" needs `cancelled before: "yes"`, which the event `cancel` sets.
-- A lifecycle has at most 10000 states. Counters, clocks and several workers at once need a real model checker.
+- Use a list for several values: `status: [active, paused]`. A list in `start` makes several start states.
+- Values are text. Put numbers and `true` in quotes.
+- `check` reports a case that never applies and a value that a variable never has.
+- For a rule about the past, add a variable that records the event. Example: for "a cancelled order never ships", the event `cancel` sets `cancelled before: "yes"`.
+- A lifecycle can have at most 10000 states. For counters, clocks and concurrent workers, use a model checker.
 
 ### Replay it against the code
 
-The lifecycle is a description, and the code can differ. So a test of the project replays it, and `replay` names its file, which must be one of the `tests`. The test does this:
+`check` does not compare the lifecycle with the code. Write a test that does, and put its file in `replay`. The file must match a glob of `tests`. The test does this:
 
     for each { from, event, to } of `norm transitions "Order"`:
         put the real system in the state "from" and do the event
         expect the state "to"; when "to" is null, expect "from"
 
-Without such a test, write `untested: the reason` in the lifecycle instead.
+If there is no such test, write the reason in `untested` of the lifecycle.
 
 ## Limits
 
-- Norm does not run tests. It sees only that a test names the rule and that the replay test exists. It does not compare links with the code, and it does not look for states without a way out.
-- In code, banned words are searched in the names outside functions and in their comments. Local names, comments inside functions and string literals are not searched. In documents, code spans and URLs are not searched.
-- `norm context FILE` finds the rules of a file by the tests that lie in it or import it. Without `code`, only by the tests that lie in it.
-- The users of a symbol are found by imports and names, not by types: a local variable with the same name counts too, and nothing is said about the users of a member. Not followed: the names of an `await import(…)`, a default export of an expression such as `memo(View)`, and the `references` of a `tsconfig.json`.
-- The parser skips a piece of code with syntax newer than its grammar, and the definitions in it.
+- Norm does not run tests. It checks only that a test names the rule and that the replay test exists.
+- Norm does not compare links with the code.
+- Norm does not report a state that no event can leave.
+- In code, `check` searches for banned words in the names outside functions and in the comments of these names. It does not search local names, comments inside functions and string literals.
+- In documents, `check` does not search code blocks, code spans and URLs for banned words.
+- `norm context FILE` finds the rules through the tests that import the file. If the file is a test, it also finds the rules that the file names. Without `code`, it does not follow imports.
+- `norm context TERM` finds the users of a symbol by imports and names, not by types. A local variable with the same name also counts. It does not print the users of a member.
+- Norm does not follow the names of an `await import(…)`, a default export of an expression such as `memo(View)`, and the `references` of a `tsconfig.json`.
+- If the grammar of the parser does not know a new syntax, Norm skips that code and the definitions in it.
