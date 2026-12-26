@@ -1,169 +1,115 @@
 package main
 
 import (
+	"errors"
 	"fmt"
-	"os"
-	"path/filepath"
-	"regexp"
+	"io/fs"
+	"maps"
+	"path"
+	"runtime"
+	"slices"
 	"strings"
-	"time"
-
-	"github.com/scip-code/scip/bindings/go/scip"
-	"google.golang.org/protobuf/proto"
+	"sync"
 )
 
-// Index is what Norm needs from the SCIP indexes of the code.
+// Index is what Norm knows about the code: its definitions and who imports them.
 type Index struct {
 	Symbols []Symbol
-	files   []indexedFile
-	// uses counts the references to a symbol by file.
-	uses map[string]map[string]int
+	project fs.FS
+	files   map[string]*source
+	// goFiles gives the Go files of a folder, and settings the parsed go.mod and tsconfig.json files.
+	goFiles  map[string][]string
+	settings map[string]settings
+	// importers gives the imports of a file by the others.
+	importers map[string][]importer
 }
 
-// Symbol is one definition that other files can see. SCIP calls the rest local.
+type importer struct {
+	file string
+	imported
+}
+
+// Symbol is one definition outside the body of a function.
 type Symbol struct {
-	id   string
 	File string
 	Line int
 	// Name is the full name inside the file, such as "Order.close"; Own is its last part.
 	Name, Own string
-	Comment   string
+	// Comments are the one above the name, the one above its group, and a docstring.
+	Comments []Comment
 }
 
-type indexedFile struct {
-	path, index string
-	built       time.Time
+type Comment struct {
+	Text        string
+	First, Last int
 }
 
-// literalNumber ends the names that scip-typescript gives to the keys of object literals.
-var literalNumber = regexp.MustCompile(`\d+$`)
-
-// LoadIndex merges the indexes of a norm. It returns nil when the norm names none.
-func LoadIndex(norm Norm, normPath string) (*Index, error) {
-	if len(norm.Index) == 0 {
+// BuildIndex reads the code of a norm, and its tests for what they use. It returns nil when the norm
+// names no code.
+func BuildIndex(norm Norm, project fs.FS) (*Index, error) {
+	if len(norm.Code) == 0 {
 		return nil, nil
 	}
+	files, err := expand(project, "code", norm.Code)
+	if err != nil {
+		return nil, err
+	}
+	for _, file := range files {
+		if languages[path.Ext(file)] == nil {
+			return nil, fmt.Errorf("code: %s: Norm reads only %s", file, strings.Join(sortedKeys(languages), ", "))
+		}
+	}
 
-	index := &Index{uses: map[string]map[string]int{}}
-	for _, name := range norm.Index {
-		path := filepath.Join(filepath.Dir(normPath), name)
-		if err := index.add(path); err != nil {
-			return nil, fmt.Errorf("index: %w", err)
+	code := len(files)
+	for _, suite := range norm.Tests {
+		tests, err := expand(project, "tests", []string{suite.Files})
+		if err != nil {
+			return nil, err
+		}
+		for _, file := range tests {
+			if languages[path.Ext(file)] != nil && !slices.Contains(files, file) {
+				files = append(files, file)
+			}
+		}
+	}
+
+	sources := make([]*source, len(files))
+	failures := make([]error, len(files))
+	next := make(chan int)
+	var workers sync.WaitGroup
+	for range runtime.GOMAXPROCS(0) {
+		workers.Go(func() {
+			for i := range next {
+				sources[i], failures[i] = readSource(project, files[i])
+			}
+		})
+	}
+	for i := range files {
+		next <- i
+	}
+	close(next)
+	workers.Wait()
+	if err := errors.Join(failures...); err != nil {
+		return nil, err
+	}
+
+	index := &Index{project: project, files: map[string]*source{}, goFiles: map[string][]string{}, settings: map[string]settings{}, importers: map[string][]importer{}}
+	for i, file := range files {
+		index.files[file] = sources[i]
+		if i < code {
+			index.Symbols = append(index.Symbols, sources[i].symbols...)
+		}
+		if path.Ext(file) == ".go" {
+			index.goFiles[path.Dir(file)] = append(index.goFiles[path.Dir(file)], file)
+		}
+	}
+	for _, file := range files {
+		if err := index.resolve(file); err != nil {
+			return nil, err
 		}
 	}
 
 	return index, nil
-}
-
-func (x *Index) add(path string) error {
-	info, err := os.Stat(path)
-	if err != nil {
-		return err
-	}
-	data, err := os.ReadFile(path)
-	if err != nil {
-		return err
-	}
-	var raw scip.Index
-	if err := proto.Unmarshal(data, &raw); err != nil {
-		return fmt.Errorf("%s: %w", path, err)
-	}
-	if len(raw.Documents) == 0 {
-		return fmt.Errorf("%s: no files in it", path)
-	}
-
-	commented := map[string]bool{}
-	for _, doc := range raw.Documents {
-		x.files = append(x.files, indexedFile{doc.RelativePath, path, info.ModTime()})
-
-		lines := map[string]int{}
-		for _, o := range doc.Occurrences {
-			if scip.IsLocalSymbol(o.Symbol) {
-				continue
-			}
-			if !scip.SymbolRole_Definition.Matches(o) {
-				if x.uses[o.Symbol] == nil {
-					x.uses[o.Symbol] = map[string]int{}
-				}
-				x.uses[o.Symbol][doc.RelativePath]++
-				continue
-			}
-			if r, ok := o.SourceRange(); ok && lines[o.Symbol] == 0 {
-				lines[o.Symbol] = int(r.Start.Line) + 1
-			}
-		}
-
-		for _, info := range doc.Symbols {
-			if scip.IsLocalSymbol(info.Symbol) {
-				continue
-			}
-			s, err := newSymbol(info)
-			if err != nil {
-				return fmt.Errorf("%s: %w", path, err)
-			}
-			s.File, s.Line = doc.RelativePath, lines[info.Symbol]
-			// A Go package repeats its comment in each of its files.
-			if commented[s.id] {
-				s.Comment = ""
-			}
-			commented[s.id] = commented[s.id] || s.Comment != ""
-			x.Symbols = append(x.Symbols, s)
-		}
-	}
-
-	return nil
-}
-
-func newSymbol(info *scip.SymbolInformation) (Symbol, error) {
-	parsed, err := scip.ParseSymbol(info.Symbol)
-	if err != nil {
-		return Symbol{}, fmt.Errorf("symbol %q: %w", info.Symbol, err)
-	}
-
-	s := Symbol{id: info.Symbol}
-	var names []string
-	for _, d := range parsed.Descriptors {
-		switch d.Suffix {
-		case scip.Descriptor_Namespace:
-			// The module or the package, not a name inside the file.
-		case scip.Descriptor_Meta:
-			names = append(names, literalNumber.ReplaceAllString(d.Name, ""))
-		default:
-			names = append(names, d.Name)
-		}
-	}
-	// A destructured parameter is named by its whole pattern, line breaks included.
-	s.Name = strings.Join(strings.Fields(strings.Join(names, ".")), " ")
-	if len(names) > 0 {
-		s.Own = names[len(names)-1]
-	}
-
-	var comment []string
-	for _, text := range info.Documentation {
-		// scip-typescript puts the signature before the comment.
-		if !strings.HasPrefix(text, "```") {
-			comment = append(comment, text)
-		}
-	}
-	s.Comment = strings.Join(comment, "\n")
-
-	return s, nil
-}
-
-// Fresh fails when a file changed after its index was built: the answers would be about old code.
-// It cannot see a new file that no index knows.
-func (x *Index) Fresh(root string) error {
-	for _, f := range x.files {
-		info, err := os.Stat(filepath.Join(root, f.path))
-		if err != nil {
-			return fmt.Errorf("index %s is stale, build it again: %w", f.index, err)
-		}
-		if info.ModTime().After(f.built) {
-			return fmt.Errorf("index %s is stale, build it again: %s changed after it", f.index, f.path)
-		}
-	}
-
-	return nil
 }
 
 // Find returns the definitions of "path/to/file.ts#Name". One name can be a type and a value.
@@ -180,16 +126,107 @@ func (x *Index) Find(ref string) []Symbol {
 	return found
 }
 
-// UsedIn counts the uses of the symbols in the other files.
-func (x *Index) UsedIn(symbols []Symbol) map[string]int {
-	uses := map[string]int{}
-	for _, s := range symbols {
-		for file, n := range x.uses[s.id] {
-			if file != s.File {
-				uses[file] += n
-			}
-		}
-	}
+// UsedIn counts the uses of a top-level name in the other files. It follows imports, not types.
+func (x *Index) UsedIn(file, name string) map[string]int {
+	uses := x.uses([]place{{file, name}})
+	delete(uses, file)
 
 	return uses
 }
+
+// UsersOf finds the files that use or import something of a file or of a folder.
+func (x *Index) UsersOf(where string) map[string]bool {
+	users := map[string]bool{}
+	var places []place
+	for file, s := range x.files {
+		if !within(file, where) {
+			continue
+		}
+		for _, d := range s.symbols {
+			// A Go method can stand in another file than its type.
+			name, _, _ := strings.Cut(d.Name, ".")
+			places = append(places, place{file, name})
+		}
+		for _, i := range x.importers[file] {
+			// A Go file imports a whole package, so there only the names count.
+			if path.Ext(file) != ".go" {
+				users[i.file] = true
+			}
+		}
+	}
+	for user := range x.uses(places) {
+		users[user] = true
+	}
+
+	return users
+}
+
+// place is a file and a name that others can take from it.
+type place struct{ file, name string }
+
+// uses counts the uses of the names by file, also through the files that pass the names on.
+func (x *Index) uses(places []place) map[string]int {
+	uses := map[string]int{}
+	seen := map[place]bool{}
+	for len(places) > 0 {
+		p := places[0]
+		places = places[1:]
+		if seen[p] {
+			continue
+		}
+		seen[p] = true
+		if x.files[p.file].defaultName == p.name {
+			places = append(places, place{p.file, "default"})
+		}
+
+		for _, f := range x.goFiles[path.Dir(p.file)] {
+			if x.seesWithoutImport(f, p.file) {
+				uses[f] += x.files[f].names[p.name]
+			}
+		}
+		for _, i := range x.importers[p.file] {
+			local, ok := i.localName(p.name)
+			if !ok {
+				continue
+			}
+			if !i.again {
+				uses[i.file] += x.files[i.file].names[local]
+			}
+			if path.Ext(i.file) != ".go" {
+				places = append(places, place{i.file, local})
+			}
+		}
+	}
+	maps.DeleteFunc(uses, func(_ string, n int) bool { return n == 0 })
+
+	return uses
+}
+
+// localName is what the importing file calls a name of the module: "Order", or "shop.Order" when it
+// imports the whole module as shop.
+func (m imported) localName(name string) (string, bool) {
+	switch {
+	case m.name == everyName:
+		return name, true
+	case m.name == "":
+		return m.local + "." + name, m.local != ""
+	case m.name == name:
+		return m.local, true
+	}
+	member, ok := strings.CutPrefix(name, m.name+".")
+
+	return m.local + "." + member, ok
+}
+
+// within says whether a file is the path or lies in it.
+func within(file, path string) bool {
+	return path == "." || file == path || strings.HasPrefix(file, path+"/")
+}
+
+// seesWithoutImport is true for two Go files of one package. Only a test sees what a test defines.
+func (x *Index) seesWithoutImport(user, file string) bool {
+	return user != file && path.Ext(user) == ".go" && path.Ext(file) == ".go" && path.Dir(user) == path.Dir(file) &&
+		x.files[user].pkg == x.files[file].pkg && (isGoTest(user) || !isGoTest(file))
+}
+
+func isGoTest(file string) bool { return strings.HasSuffix(file, "_test.go") }

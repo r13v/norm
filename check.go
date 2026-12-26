@@ -16,6 +16,9 @@ var (
 	counts = []string{"1", "0..1", "0..n", "1..n"}
 )
 
+// ruleWords keeps a rule short enough to be one thing: a longer one is several.
+const ruleWords = 60
+
 // CheckModel finds the contradictions inside the norm itself.
 func CheckModel(norm Norm) []string {
 	var problems []string
@@ -89,6 +92,9 @@ func CheckModel(norm Norm) []string {
 		if strings.TrimSpace(rule.Text) == "" {
 			report("rule %s: no text", id)
 		}
+		if n := len(strings.Fields(rule.Text)); n > ruleWords {
+			report("rule %s: %d words, at most %d: split it", id, n, ruleWords)
+		}
 		for _, term := range rule.About {
 			if _, ok := norm.Terms[term]; !ok {
 				report("rule %s: about unknown term %q", id, term)
@@ -122,9 +128,13 @@ func CheckModel(norm Norm) []string {
 }
 
 // CheckProject compares the norm with the documents, the tests and the code of the project.
-// index is nil when the norm names no index. Banned words in the documents and the code count only
+// Banned words in the documents and the code count only
 // on the changed lines.
-func CheckProject(norm Norm, project fs.FS, index *Index, changed changedLines) ([]string, error) {
+func CheckProject(norm Norm, project fs.FS, changed changedLines) ([]string, error) {
+	index, err := BuildIndex(norm, project)
+	if err != nil {
+		return nil, err
+	}
 	docs, err := readDocs(norm, project)
 	if err != nil {
 		return nil, err
@@ -186,18 +196,20 @@ func newRuleIDs(norm Norm) ruleIDs {
 	return ruleIDs{norm, regexp.MustCompile(`\b(?:` + strings.Join(sortedKeys(prefixes), "|") + `)-\d+(?:\.\d+)*\b`)}
 }
 
-func (r ruleIDs) in(text string) []string {
+// at gives the start and the end of each ID.
+func (r ruleIDs) at(text string) [][]int {
 	if r.pattern == nil {
 		return nil
 	}
 
-	return r.pattern.FindAllString(text, -1)
+	return r.pattern.FindAllStringIndex(text, -1)
 }
 
 // unknown reports the IDs that the norm does not have.
 func (r ruleIDs) unknown(where, text string) []string {
 	var problems []string
-	for _, id := range r.in(text) {
+	for _, at := range r.at(text) {
+		id := text[at[0]:at[1]]
 		if _, ok := r.norm.Rules[id]; !ok {
 			problems = append(problems, fmt.Sprintf("%s: names unknown rule %s", where, id))
 		}
@@ -236,7 +248,7 @@ func checkCode(norm Norm, index *Index, words *vocabulary, changed changedLines)
 	for _, name := range sortedKeys(norm.Terms) {
 		for _, ref := range norm.Terms[name].Code {
 			if index == nil {
-				problems = append(problems, fmt.Sprintf("term %q: names code %s, but the norm has no index", name, ref))
+				problems = append(problems, fmt.Sprintf("term %q: names code %s, but the norm has no `code`", name, ref))
 			} else if len(index.Find(ref)) == 0 {
 				problems = append(problems, fmt.Sprintf("term %q: no code %s", name, ref))
 			}
@@ -252,12 +264,11 @@ func checkCode(norm Norm, index *Index, words *vocabulary, changed changedLines)
 		if changed.has(s.File, s.Line, s.Line) {
 			problems = append(problems, found...)
 		}
-		where = fmt.Sprintf("%s:%d: comment of %s", s.File, s.Line, s.Name)
-		found = words.check(s.File, where, s.Comment)
-		// The index does not say where the comment is: it ends above the name, with a line or two
-		// for its marks.
-		if changed.has(s.File, s.Line-strings.Count(s.Comment, "\n")-3, s.Line) {
-			problems = append(problems, found...)
+		for _, c := range s.Comments {
+			found = words.check(s.File, fmt.Sprintf("%s:%d: comment of %s", s.File, c.First, s.Name), c.Text)
+			if changed.has(s.File, c.First, c.Last) {
+				problems = append(problems, found...)
+			}
 		}
 	}
 
@@ -282,44 +293,57 @@ func expand(project fs.FS, field string, globs []string) ([]string, error) {
 	return slices.Compact(files), nil
 }
 
-// checkTests links rules and tests by ID, and a lifecycle with the test file that it names. A link
-// proves that a test names the thing, not that it checks it.
-func checkTests(norm Norm, ids ruleIDs, project fs.FS) ([]string, error) {
-	var problems []string
-	named, tests := map[string]bool{}, map[string]bool{}
+// testNames are the places where the tests name a rule, such as "src/a.test.ts:12", by its ID.
+type testNames map[string][]testPlace
+
+type testPlace struct {
+	File string
+	Line int
+}
+
+func (p testPlace) String() string { return fmt.Sprintf("%s:%d", p.File, p.Line) }
+
+// readTests finds the rules that the tests name. The problems are about the names, not the rules.
+func readTests(norm Norm, ids ruleIDs, project fs.FS) (named testNames, files map[string]bool, problems []string, err error) {
+	named, files = testNames{}, map[string]bool{}
 	for _, suite := range norm.Tests {
 		mark, err := regexp.Compile(suite.Mark)
 		if err != nil {
-			return nil, fmt.Errorf("tests: %q: mark: %w", suite.Files, err)
+			return nil, nil, nil, fmt.Errorf("tests: %q: mark: %w", suite.Files, err)
 		}
-		files, err := expand(project, "tests", []string{suite.Files})
+		found, err := expand(project, "tests", []string{suite.Files})
 		if err != nil {
-			return nil, err
+			return nil, nil, nil, err
 		}
 
 		marked := false
-		for _, file := range files {
+		for _, file := range found {
 			data, err := fs.ReadFile(project, file)
 			if err != nil {
-				return nil, err
+				return nil, nil, nil, err
 			}
 
 			text := string(data)
-			places := []string{text}
+			places := [][]int{{0, len(text)}}
 			if suite.Mark != "" {
-				places = mark.FindAllString(text, -1)
+				places = mark.FindAllStringIndex(text, -1)
 			}
 			for _, place := range places {
-				for _, id := range ids.in(place) {
-					named[id], marked = true, true
+				for _, at := range ids.at(text[place[0]:place[1]]) {
+					start, end := place[0]+at[0], place[0]+at[1]
+					where := testPlace{file, 1 + strings.Count(text[:start], "\n")}
+					marked = true
+					if id := text[start:end]; !slices.Contains(named[id], where) {
+						named[id] = append(named[id], where)
+					}
 				}
 			}
 
 			// A file of two suites is read twice, but its unknown rules are reported once.
-			if tests[file] {
+			if files[file] {
 				continue
 			}
-			tests[file] = true
+			files[file] = true
 			for i, line := range strings.Split(text, "\n") {
 				problems = append(problems, ids.unknown(fmt.Sprintf("%s:%d", file, i+1), line)...)
 			}
@@ -329,12 +353,23 @@ func checkTests(norm Norm, ids ruleIDs, project fs.FS) ([]string, error) {
 		}
 	}
 
+	return named, files, problems, nil
+}
+
+// checkTests links rules and tests by ID, and a lifecycle with the test file that it names. A link
+// proves that a test names the thing, not that it checks it.
+func checkTests(norm Norm, ids ruleIDs, project fs.FS) ([]string, error) {
+	named, tests, problems, err := readTests(norm, ids, project)
+	if err != nil {
+		return nil, err
+	}
+
 	for _, id := range sortedKeys(norm.Rules) {
 		excused := strings.TrimSpace(norm.Rules[id].Untested) != ""
-		if !named[id] && !excused {
+		if len(named[id]) == 0 && !excused {
 			problems = append(problems, "rule "+id+": no test names it")
 		}
-		if named[id] && excused {
+		if len(named[id]) > 0 && excused {
 			problems = append(problems, "rule "+id+": marked untested, but a test names it")
 		}
 	}

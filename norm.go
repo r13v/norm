@@ -18,8 +18,8 @@ type Norm struct {
 	// Docs are globs from the project root.
 	Docs  []string `yaml:"docs"`
 	Tests []Suite  `yaml:"tests"`
-	// Index lists the SCIP indexes of the code, as paths from the folder of the norm file.
-	Index  []string        `yaml:"index"`
+	// Code are globs of the Go, Python and TypeScript files, from the project root.
+	Code   []string        `yaml:"code"`
 	Except []Exception     `yaml:"except"`
 	Terms  map[string]Term `yaml:"terms"`
 	Rules  map[string]Rule `yaml:"rules"`
@@ -80,6 +80,16 @@ type Rule struct {
 	Never map[string]Condition `yaml:"never"`
 	// Untested is the reason why no test names this rule.
 	Untested string `yaml:"untested"`
+}
+
+// UnmarshalYAML also reads a rule that is only its text.
+func (r *Rule) UnmarshalYAML(unmarshal func(any) error) error {
+	if unmarshal(&r.Text) == nil {
+		return nil
+	}
+	type full Rule
+
+	return unmarshal((*full)(r))
 }
 
 // Load reads a norm file and the files that it includes. An unknown, repeated or blank key is an

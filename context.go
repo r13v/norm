@@ -3,6 +3,7 @@ package main
 import (
 	"cmp"
 	"fmt"
+	"io/fs"
 	"maps"
 	"slices"
 	"strconv"
@@ -12,7 +13,7 @@ import (
 // Map renders the topics of the project and the terms of each.
 func Map(norm Norm) string {
 	var b strings.Builder
-	b.WriteString("`norm context NAME` gives a topic, a term or a rule.\n")
+	b.WriteString("`norm context NAME` gives a topic, a term, a rule, or a file or folder of the project.\n")
 	for _, topic := range norm.Topics {
 		fmt.Fprintf(&b, "\n## %s\n\n", topic.Name)
 		if topic.Is != "" {
@@ -48,7 +49,7 @@ func TopicContext(norm Norm, topic Topic) string {
 }
 
 // Context renders the part of the norm around one term: its definition, links both ways, lifecycle,
-// the rules about it, its code and the definitions of its neighbors. index is nil when the norm names no index.
+// the rules about it, its code and the definitions of its neighbors. index is nil when the norm names no code.
 func Context(norm Norm, index *Index, name string) string {
 	t := norm.Terms[name]
 	neighbors := map[string]bool{}
@@ -117,8 +118,8 @@ func Context(norm Norm, index *Index, name string) string {
 	return b.String()
 }
 
-// RuleContext renders one rule and the definitions of its terms.
-func RuleContext(norm Norm, id string) string {
+// RuleContext renders one rule, the definitions of its terms and the tests that name it.
+func RuleContext(norm Norm, named testNames, id string) string {
 	rule := norm.Rules[id]
 	terms := slices.Concat(rule.About, sortedKeys(rule.Never), termsIn(norm, rule.Text))
 	slices.Sort(terms)
@@ -126,8 +127,76 @@ func RuleContext(norm Norm, id string) string {
 	if len(terms) > 0 {
 		text += "\n## Terms\n\n" + definitions(norm, slices.Compact(terms))
 	}
+	if len(named[id]) > 0 {
+		text += "\n## Tests\n\n"
+		for _, place := range named[id] {
+			text += "- " + place.String() + "\n"
+		}
+	}
 
 	return text
+}
+
+// shownRules bounds the rules that a path shows in full.
+const shownRules = 20
+
+// PathContext renders what the norm says about a file or a folder: the terms whose code is there, and
+// the rules that its tests name. Its tests are those in it and those that import it.
+func PathContext(norm Norm, project fs.FS, place string) (string, error) {
+	named, tests, _, err := readTests(norm, newRuleIDs(norm), project)
+	if err != nil {
+		return "", err
+	}
+	index, err := BuildIndex(norm, project)
+	if err != nil {
+		return "", err
+	}
+
+	var terms, rules []string
+	for _, name := range sortedKeys(norm.Terms) {
+		if slices.ContainsFunc(norm.Terms[name].Code, func(ref string) bool {
+			file, _, _ := strings.Cut(ref, "#")
+			return within(file, place)
+		}) {
+			terms = append(terms, name)
+		}
+	}
+	about := map[string]bool{}
+	if index != nil {
+		about = index.UsersOf(place)
+	}
+	for file := range tests {
+		about[file] = about[file] || within(file, place)
+	}
+	for _, id := range sortedIDs(norm.Rules) {
+		if slices.ContainsFunc(named[id], func(p testPlace) bool { return about[p.File] }) {
+			rules = append(rules, id)
+		}
+	}
+
+	var b strings.Builder
+	fmt.Fprintf(&b, "# %s\n", place)
+	if len(terms)+len(rules) == 0 {
+		b.WriteString("\nNo term names its code, and no test of it names a rule.\n")
+	}
+	if len(terms) > 0 {
+		fmt.Fprintf(&b, "\n## Terms\n\n%s", definitions(norm, terms))
+	}
+	if len(rules) > 0 {
+		b.WriteString("\n## Rules that its tests name\n\n")
+	}
+	if len(rules) > shownRules {
+		b.WriteString("The beginning of each; `norm context ID` gives the rule.\n\n")
+	}
+	for _, id := range rules {
+		text := ruleText(norm.Rules[id])
+		if len(rules) > shownRules {
+			text = beginning(norm.Rules[id].Text)
+		}
+		fmt.Fprintf(&b, "- %s. %s\n", id, text)
+	}
+
+	return b.String(), nil
 }
 
 // sortedIDs puts ORD-2 before ORD-10.
@@ -209,12 +278,16 @@ func usedIn(index *Index, ref string) string {
 	if index == nil {
 		return ""
 	}
-	symbols := index.Find(ref)
-	if len(symbols) == 0 {
-		return ": not in the index"
+	if len(index.Find(ref)) == 0 {
+		return ": not found"
+	}
+	file, name, _ := strings.Cut(ref, "#")
+	// Imports say nothing about the users of a member.
+	if strings.Contains(name, ".") {
+		return ""
 	}
 
-	uses := index.UsedIn(symbols)
+	uses := index.UsedIn(file, name)
 	files := slices.SortedFunc(maps.Keys(uses), func(a, b string) int {
 		return cmp.Or(cmp.Compare(uses[b], uses[a]), cmp.Compare(a, b))
 	})

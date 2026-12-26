@@ -4,22 +4,20 @@ import (
 	"bytes"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
-	"time"
-
-	"github.com/scip-code/scip/bindings/go/scip"
-	"google.golang.org/protobuf/proto"
+	"testing/fstest"
 )
 
 const good = `
 docs: ["docs/*.md"]
 tests: [{ files: "**/*_test.go", mark: 'rules\([^)]*\)' }]
-index: [code.scip]
+code: ["src/**/*.ts"]
 except:
   - { word: case, phrase: in any case, because: Plain English. }
   - { word: case, in: "src/old/*", because: History. }
@@ -57,67 +55,31 @@ const goodDoc = "A freeze pauses orders (ORD-1).\n" +
 	"```\ncase 1\n```\n" +
 	"A showcase, a use-case and a case_id are fine: https://x.test/case\n"
 
-// symbol is one definition for the test index: a SCIP descriptor, its line and its comment.
-type symbol struct {
-	file, descriptor, comment string
-	line                      int32
-	usedIn                    []string
+// files are the texts of files by path.
+type files map[string]string
+
+var goodCode = files{
+	"src/order.ts":   "// An order.\nexport class Order {\n\tclose() {}\n}\nnew Order()\n",
+	"src/old/one.ts": "/** Opens a case. */\nexport function openCase() {}\n",
+	"src/a.ts":       "import type { Order } from './order.ts'\nexport const a = { showcase: 1 as Order }\n",
+	"src/b.ts":       "import * as orders from \"./order\"\nexport const b = [orders.Order, orders.Order]\n",
 }
 
-var goodCode = []symbol{
-	{file: "src/order.ts", descriptor: "Order#", comment: "An order.", line: 0, usedIn: []string{"src/order.ts", "src/b.ts", "src/b.ts", "src/a.ts"}},
-	{file: "src/order.ts", descriptor: "Order#close().", line: 2},
-	{file: "src/old/one.ts", descriptor: "openCase().", comment: "Opens a case."},
-	{file: "src/a.ts", descriptor: "showcase0:"},
-	{file: "src/b.ts", descriptor: "b."},
-}
+// with adds one file.
+func (f files) with(name, text string) files {
+	all := maps.Clone(f)
+	all[name] = text
 
-func writeIndex(t *testing.T, path string, symbols []symbol) {
-	t.Helper()
-	docs := map[string]*scip.Document{}
-	doc := func(file string) *scip.Document {
-		if docs[file] == nil {
-			docs[file] = &scip.Document{RelativePath: file}
-		}
-		return docs[file]
-	}
-	for _, s := range symbols {
-		id := "scip-typescript npm x 1 src/`" + filepath.Base(s.file) + "`/" + s.descriptor
-		info := &scip.SymbolInformation{Symbol: id, Documentation: []string{"```ts\ntype T = `a${string}\nvar case\n```"}}
-		if s.comment != "" {
-			info.Documentation = append(info.Documentation, s.comment)
-		}
-		doc(s.file).Symbols = append(doc(s.file).Symbols, info)
-		doc(s.file).Occurrences = append(doc(s.file).Occurrences, &scip.Occurrence{
-			Symbol: id, Range: []int32{s.line, 0, 1}, SymbolRoles: int32(scip.SymbolRole_Definition),
-		})
-		for _, user := range s.usedIn {
-			doc(user).Occurrences = append(doc(user).Occurrences, &scip.Occurrence{Symbol: id, Range: []int32{9, 0, 1}})
-		}
-	}
-
-	index := &scip.Index{}
-	for _, d := range docs {
-		index.Documents = append(index.Documents, d)
-	}
-	data, err := proto.Marshal(index)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(path, data, 0o644); err != nil {
-		t.Fatal(err)
-	}
+	return all
 }
 
 // project writes a project with one document and one test file.
-func project(t *testing.T, norm, doc, test string, code []symbol) string {
+func project(t *testing.T, norm, doc, test string, code files) string {
 	t.Helper()
 	root := t.TempDir()
-	files := map[string]string{"norm.yaml": norm, "docs/a.md": doc, "pkg/a_test.go": test, "pkg/b_test.go": "// nothing"}
-	for _, s := range code {
-		files[s.file] = ""
-	}
-	for name, body := range files {
+	all := files{"norm.yaml": norm, "docs/a.md": doc, "pkg/a_test.go": test, "pkg/b_test.go": "// nothing"}
+	maps.Copy(all, code)
+	for name, body := range all {
 		path := filepath.Join(root, name)
 		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 			t.Fatal(err)
@@ -126,7 +88,6 @@ func project(t *testing.T, norm, doc, test string, code []symbol) string {
 			t.Fatal(err)
 		}
 	}
-	writeIndex(t, filepath.Join(root, "code.scip"), code)
 
 	return root
 }
@@ -191,6 +152,7 @@ func TestCheckReportsExactlyTheBrokenPart(t *testing.T) {
 		"rule stated in a document":   {doc: goodDoc + "- API-1. An order has an ID.", want: "docs/a.md:8: states API-1, which belongs in the norm"},
 		"rule about an unknown":       {old: "about: [Order, Item]", new: "about: [Order, Run]", want: `rule ORD-1: about unknown term "Run"`},
 		"rule without a text":         {old: "text: While sales are frozen, no order is active.", new: "text: \" \"", want: "rule ORD-1: no text"},
+		"rule of many words":          {old: "While sales are frozen", new: strings.Repeat("While sales are frozen ", 15), want: "rule ORD-1: 65 words, at most 60: split it"},
 		"malformed rule ID":           {old: "rules:\n", new: "rules:\n  freeze: { text: Text., untested: Later. }\n", want: `rule "freeze": ID must look like ABC-1`},
 		"rule names an unknown one":   {old: "While sales are frozen", new: "Unlike ORD-7, while sales are frozen", want: "rule ORD-1: names unknown rule ORD-7"},
 		"banned word in a rule":       {old: "no order is active.", new: "no case is active.", want: `rule ORD-1: "case" is banned, use "Order"`},
@@ -252,6 +214,8 @@ func TestCheckRefusesAFileItCannotTrust(t *testing.T) {
 		"number in set":         {"set: { status: closed }", "set: { status: 1.10 }", "value 1.1 is not text"},
 		"repeated variable":     {"set: { status: closed }", "set: { status: closed, status: active }", "status"},
 		"unknown key in a case": {"- { set: { freeze: \"on\" } }", "- { sets: { freeze: \"on\" } }", "sets"},
+		"unknown key in a rule": {"    about:", "    abuot:", "abuot"},
+		"code of no language":   {"src/**/*.ts", "docs/*.md", "code: docs/a.md: Norm reads only .go, .mts, .py, .ts, .tsx"},
 		"removed key":           {"    banned:", "    starts: [active]\n    banned:", "starts"},
 		"glob without a match":  {"docs/*.md", "doc/*.md", "matches no file"},
 		"include of nothing":    {"docs:", "include: [\"parts/*.yaml\"]\ndocs:", "include: \"parts/*.yaml\" matches no file"},
@@ -296,7 +260,7 @@ At the start, freeze is off and status is active. An event changes nothing when 
 ## Code
 
 - src/order.ts#Order: used in 2 files: src/b.ts, src/a.ts
-- src/order.ts#Order.close: no other file uses it
+- src/order.ts#Order.close
 
 ## Neighbors
 
@@ -308,7 +272,7 @@ At the start, freeze is off and status is active. An event changes nothing when 
 }
 
 func TestContextGivesARuleAndItsTerms(t *testing.T) {
-	out, err := runNorm(t, good, goodDoc, "", "context", "ord-1")
+	out, err := runNorm(t, good, goodDoc, goodTest, "context", "ord-1")
 	want := `# ORD-1
 
 While sales are frozen, no order is active. (never Order: freeze is on and status is active)
@@ -317,6 +281,10 @@ While sales are frozen, no order is active. (never Order: freeze is on and statu
 
 - Item: One product in it.
 - Order: What a customer buys.
+
+## Tests
+
+- pkg/a_test.go:2
 `
 	if err != nil || out != want {
 		t.Fatalf("err %v, out:\n%s", err, out)
@@ -373,9 +341,8 @@ func write(t *testing.T, root, name, text string) {
 }
 
 func TestCheckSinceSeesOnlyTheWordsOfChangedLines(t *testing.T) {
-	old := append(slices.Clone(goodCode), symbol{file: "src/n.ts", descriptor: "oldCase().", line: 1}, symbol{file: "src/n.ts", descriptor: "f().", comment: "Closes a\ncase.", line: 20})
-	root := project(t, good, goodDoc+"An old case.\nThe end.\n", goodTest, old)
-	write(t, root, "src/n.ts", strings.Repeat("\n", 30))
+	const old = "\nconst oldCase = 1\n\n// Closes a\n// case.\nfunction f() {}\n"
+	root := project(t, good, goodDoc+"An old case.\nThe end.\n", goodTest, goodCode.with("src/n.ts", old))
 	write(t, root, "docs/старый b.md", "An old case.\n")
 	gitIn(t, root, "init", "-q", "-b", "main")
 	gitIn(t, root, "add", ".")
@@ -384,7 +351,6 @@ func TestCheckSinceSeesOnlyTheWordsOfChangedLines(t *testing.T) {
 
 	check := func(want ...string) {
 		t.Helper()
-		writeIndex(t, filepath.Join(root, "code.scip"), old)
 		out, err := runIn(root, "check", "-since", "main")
 		if len(want) == 0 {
 			if err != nil {
@@ -419,12 +385,14 @@ func TestCheckSinceSeesOnlyTheWordsOfChangedLines(t *testing.T) {
 	gitIn(t, root, "switch", "-q", "feature")
 	check("docs/a.md:1: "+use, "docs/a.md:10: "+use)
 
-	// In the code, a name counts by its line and a comment by the lines above the name.
+	// In the code, a name and a comment count by their own lines.
 	gitIn(t, root, "checkout", "-q", "main", "--", "docs/a.md")
-	write(t, root, "src/n.ts", strings.Repeat("\n", 18)+"// case\n"+strings.Repeat("\n", 11))
-	check("src/n.ts:21: comment of f: " + use)
-	write(t, root, "src/n.ts", "\nchanged\n"+strings.Repeat("\n", 28))
+	write(t, root, "src/n.ts", strings.Replace(old, "Closes a", "Shuts a", 1))
+	check("src/n.ts:4: comment of f: " + use)
+	write(t, root, "src/n.ts", strings.Replace(old, "= 1", "= 2", 1))
 	check("src/n.ts:2: name oldCase: " + use)
+	write(t, root, "src/n.ts", strings.Replace(old, "f() {}", "f() { return 1 }", 1))
+	check()
 }
 
 func TestCheckSinceReportsOtherProblemsOnOldLines(t *testing.T) {
@@ -452,81 +420,39 @@ func TestCheckSinceFailsWithoutTheRevision(t *testing.T) {
 }
 
 func TestCheckFindsBannedWordsInCode(t *testing.T) {
-	for name, c := range map[string]struct {
-		add  symbol
-		want string
-	}{
-		"camel case name":  {symbol{descriptor: "openCaseID()."}, `src/n.ts:5: name openCaseID: "case" is banned, use "Order"`},
-		"snake case name":  {symbol{descriptor: "max_cases."}, `src/n.ts:5: name max_cases: "case" is banned, use "Order"`},
-		"after an acronym": {symbol{descriptor: "HTTPCase#"}, `src/n.ts:5: name HTTPCase: "case" is banned, use "Order"`},
-		"member":           {symbol{descriptor: "Run#caseId."}, `src/n.ts:5: name Run.caseId: "case" is banned, use "Order"`},
-		"key of a literal": {symbol{descriptor: "case0:"}, `src/n.ts:5: name case: "case" is banned, use "Order"`},
-		"broken pattern":   {symbol{descriptor: "f().(`{\n\tcase,\n}`)"}, `src/n.ts:5: name f.{ case, }: "case" is banned, use "Order"`},
-		"comment":          {symbol{descriptor: "f().", comment: "Closes a\ncase."}, `src/n.ts:5: comment of f: "case" is banned, use "Order"`},
+	const use = `"case" is banned, use "Order"`
+	for name, c := range map[string]struct{ code, want string }{
+		"camel case name":  {"\nlet openCaseID", "2: name openCaseID"},
+		"snake case name":  {"let max_cases", "1: name max_cases"},
+		"after an acronym": {"class HTTPCase {}", "1: name HTTPCase"},
+		"member":           {"interface Run {\n\tcaseId: string\n}", "2: name Run.caseId"},
+		"key of a literal": {"const run = {\n\tcase: 1,\n}", "2: name run.case"},
+		"comment":          {"/**\n * Closes a\n * case.\n */\nexport default function f() {}", "1: comment of f"},
 	} {
 		t.Run(name, func(t *testing.T) {
-			c.add.file, c.add.line = "src/n.ts", 4
-			root := project(t, good, goodDoc, goodTest, append(slices.Clone(goodCode), c.add))
+			root := project(t, good, goodDoc, goodTest, goodCode.with("src/n.ts", c.code))
 			out, err := runIn(root, "check")
-			if !errors.Is(err, errProblems) || out != c.want+"\n1 problems\n" {
-				t.Fatalf("err %v, want %s, out:\n%s", err, c.want, out)
+			if want := "src/n.ts:" + c.want + ": " + use + "\n1 problems\n"; !errors.Is(err, errProblems) || out != want {
+				t.Fatalf("err %v, want %s, out:\n%s", err, want, out)
 			}
 		})
 	}
 }
 
-// scip-go repeats the comment of a package in each of its files.
-func TestCheckReportsARepeatedCommentOnce(t *testing.T) {
-	root := project(t, good, goodDoc, goodTest, goodCode)
-	info := &scip.SymbolInformation{Symbol: "scip-go gomod x 1 pkg/", Documentation: []string{"Opens a case."}}
-	data, err := proto.Marshal(&scip.Index{Documents: []*scip.Document{
-		{RelativePath: "src/a.ts", Symbols: []*scip.SymbolInformation{info}},
-		{RelativePath: "src/b.ts", Symbols: []*scip.SymbolInformation{info}},
-	}})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(root, "go.scip"), data, 0o644); err != nil {
-		t.Fatal(err)
-	}
-	norm := strings.Replace(good, "[code.scip]", "[code.scip, go.scip]", 1)
-	if err := os.WriteFile(filepath.Join(root, "norm.yaml"), []byte(norm), 0o644); err != nil {
-		t.Fatal(err)
-	}
-
-	out, err := runIn(root, "check")
-	if !errors.Is(err, errProblems) || strings.Count(out, "\n") != 2 {
+func TestCheckIgnoresTheInsideOfAFunction(t *testing.T) {
+	const code = "export const f = (caseId: string) => {\n\t// case\n\tconst theCase = { case: caseId }\n}\n// case\n\nlet x = 1; // case\nlet y;\n"
+	root := project(t, good, goodDoc, goodTest, goodCode.with("src/n.ts", code))
+	if out, err := runIn(root, "check"); err != nil {
 		t.Fatalf("err %v, out:\n%s", err, out)
 	}
 }
 
-func TestCheckReportsCodeThatNoIndexCovers(t *testing.T) {
-	norm := strings.Replace(good, "index: [code.scip]\n", "", 1)
+func TestCheckReportsCodeWithoutGlobs(t *testing.T) {
+	norm := strings.Replace(good, "code: [\"src/**/*.ts\"]\n", "", 1)
 	norm = strings.Replace(norm, "  - { word: case, in: \"src/old/*\", because: History. }\n", "", 1)
 	out, err := runNorm(t, norm, goodDoc, goodTest, "check")
-	if !errors.Is(err, errProblems) || !strings.HasPrefix(out, `term "Order": names code src/order.ts#Order, but the norm has no index`) {
+	if !errors.Is(err, errProblems) || !strings.HasPrefix(out, "term \"Order\": names code src/order.ts#Order, but the norm has no `code`") {
 		t.Fatalf("err %v, out:\n%s", err, out)
-	}
-}
-
-func TestCheckRefusesAStaleIndex(t *testing.T) {
-	for name, change := range map[string]func(file string) error{
-		"changed file": func(file string) error {
-			later := time.Now().Add(time.Hour)
-			return os.Chtimes(file, later, later)
-		},
-		"removed file": os.Remove,
-	} {
-		t.Run(name, func(t *testing.T) {
-			root := project(t, good, goodDoc, goodTest, goodCode)
-			if err := change(filepath.Join(root, "src/a.ts")); err != nil {
-				t.Fatal(err)
-			}
-			_, err := runIn(root, "check")
-			if err == nil || errors.Is(err, errProblems) || !strings.Contains(err.Error(), "is stale") {
-				t.Fatalf("got %v", err)
-			}
-		})
 	}
 }
 
@@ -600,7 +526,7 @@ func TestTheNormCanIncludeTopics(t *testing.T) {
 	}
 
 	for name, want := range map[string]string{
-		"": "`norm context NAME` gives a topic, a term or a rule.\n" + `
+		"": "`norm context NAME` gives a topic, a term, a rule, or a file or folder of the project.\n" + `
 ## norm
 
 Terms: Item, Order
@@ -715,5 +641,238 @@ func TestATooLargeLifecycleIsAProblem(t *testing.T) {
 		if _, got := l.check(); len(got) != 1 || got[0] != want {
 			t.Fatalf("want %q, got %q", want, got)
 		}
+	}
+}
+
+func TestARuleCanBeOnlyItsText(t *testing.T) {
+	norm := good + "  ORD-2: Orders close.\n"
+	out, err := runNorm(t, norm, goodDoc, goodTest, "context", "ORD-2")
+	if err != nil || out != "# ORD-2\n\nOrders close.\n\n## Terms\n\n- Order: What a customer buys.\n" {
+		t.Fatalf("err %v, out:\n%s", err, out)
+	}
+}
+
+func TestContextOfAPathGivesTheRulesOfItsTests(t *testing.T) {
+	norm := strings.Replace(good, "tests: [", "tests: [{ files: \"src/**/*.test.ts\", mark: '\\[.*\\]' }, ", 1) + "  ORD-2: Orders close.\n  ORD-3: Orders open.\n  ORD-4: Orders wait.\n"
+	code := goodCode.
+		with("src/shop/close.test.ts", "import { Order } from '../order.js'\n// ORD-3\ntest('[ORD-2]')\n").
+		with("src/shop/open.test.ts", "test('[ORD-3]')\n").
+		with("src/index.ts", "export * from './a'\n").
+		with("src/shop/a.test.ts", "import { a } from '..'\nf(a)\ntest('[ORD-4]')\n").
+		with("src/shop/late.test.ts", "const late = await import('../late.ts')\ntest('[ORD-4]')\n").
+		with("src/late.ts", "export const late = 1\n")
+	root := project(t, norm, goodDoc, goodTest, code)
+	const two, three, four = "- ORD-2. Orders close.\n", "- ORD-3. Orders open.\n", "- ORD-4. Orders wait.\n"
+	const rules = "\n## Rules that its tests name\n\n"
+	for place, want := range map[string]string{
+		"src/order.ts":            "# src/order.ts\n\n## Terms\n\n- Order: What a customer buys.\n" + rules + two,
+		"./src/shop/":             "# src/shop\n" + rules + two + three + four,
+		"src/shop/open.test.ts":   "# src/shop/open.test.ts\n" + rules + three,
+		"src/a.ts":                "# src/a.ts\n" + rules + four,
+		"src/late.ts":             "# src/late.ts\n" + rules + four,
+		"src/b.ts":                "# src/b.ts\n\nNo term names its code, and no test of it names a rule.\n",
+		filepath.Join("pkg", "."): "# pkg\n" + rules + "- ORD-1. While sales are frozen, no order is active. (never Order: freeze is on and status is active)\n",
+	} {
+		if out, err := runIn(root, "context", place); err != nil || out != want {
+			t.Errorf("%s: err %v, want:\n%s\nout:\n%s", place, err, want, out)
+		}
+	}
+	if _, err := runIn(root, "context", "src/none.ts"); err == nil || !strings.Contains(err.Error(), "unknown term") {
+		t.Fatalf("got %v", err)
+	}
+}
+
+// indexOf builds the index of files that are all code.
+func indexOf(t *testing.T, all files) *Index {
+	t.Helper()
+	project := fstest.MapFS{}
+	globs := []string{}
+	for name, text := range all {
+		project[name] = &fstest.MapFile{Data: []byte(text)}
+		if languages[filepath.Ext(name)] != nil {
+			globs = append(globs, name)
+		}
+	}
+	index, err := BuildIndex(Norm{Code: globs}, project)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	return index
+}
+
+func TestIndexFindsTheDefinitionsOfALanguage(t *testing.T) {
+	for file, c := range map[string]struct {
+		code string
+		want []string
+	}{
+		"a.go": {`// Package a.
+package a
+
+// Max is big.
+const Max, min = 1, 2
+
+type (
+	// Order is one.
+	Order[T any] struct {
+		// ID names it.
+		ID, Key string
+		Of      struct{ Deep int }
+	}
+	Closer interface{ Close(why string) error }
+)
+
+// Close ends it.
+func (o *Order[T]) Close() { type local struct{} }
+
+// Kinds.
+const (
+	// A is one.
+	A = 1
+	B = 2
+)
+
+type Big struct{ *Order[int]; sync.Mutex }
+
+func Open(order int) { x := 1; _ = x }
+`, []string{
+			"5 Max: Max is big.", "5 min: Max is big.", "9 Order: Order is one.", "11 Order.ID: ID names it.", "11 Order.Key: ID names it.",
+			"12 Order.Of:", "12 Order.Of.Deep:", "14 Closer:", "14 Closer.Close:", "18 Order.Close: Close ends it.",
+			"23 A: A is one. + Kinds.", "24 B:", "27 Big:", "27 Big.Order:", "27 Big.Mutex:", "29 Open:",
+		}},
+		"a.py": {`# The limit.
+LIMIT: int = 1
+low, high = 1, 2
+first = second = 1
+
+@dataclass
+class Order:
+    """What one
+    customer buys."""
+
+    # Its name.
+    name: str
+
+    def __init__(self, key):
+        self.key = key
+        self.key, self.other = 2, 3
+        local = 1
+
+    # Ends it.
+    @property
+    def close(self):
+        pass
+`, []string{
+			"2 LIMIT: The limit.", "3 low:", "3 high:", "4 first:", "4 second:", "7 Order: What one customer buys.", "12 Order.name: Its name.",
+			"14 Order.__init__:", "15 Order.key:", "16 Order.other:", "21 Order.close: Ends it.",
+		}},
+		"a.tsx": {`// The limit.
+export const LIMIT = 1, other = 2
+export const { a, b: [c], d = 1, ...rest } = load()
+/** What one
+ * customer buys. */
+export default abstract class Order {
+	// Its name.
+	name = "x"
+	#secret = (local: string) => { const inner = 1 }
+	close(why: string): void { function inside() {} }
+	constructor(private readonly repo: { url: string }, plain: string) {}
+}
+type Shape = { kind: "x"; "two words": { deep: string } }
+enum Color { Red, Blue = 2 }
+namespace Space { export const inside = 1 }
+export const View = () => <div title="x">{[1].map((n) => ({ key: n }))}</div>
+`, []string{
+			"2 LIMIT: The limit.", "2 other:", "3 a:", "3 c:", "3 d:", "3 rest:", "6 Order: What one customer buys.", "8 Order.name: Its name.",
+			"9 Order.#secret:", "10 Order.close:", "11 Order.constructor:", "11 Order.repo:", "13 Shape:", "13 Shape.kind:", "13 Shape.two words:", "13 Shape.two words.deep:",
+			"14 Color:", "14 Color.Red:", "14 Color.Blue:", "15 Space:", "15 Space.inside:", "16 View:",
+		}},
+	} {
+		t.Run(file, func(t *testing.T) {
+			var got []string
+			for _, s := range indexOf(t, files{file: c.code}).Symbols {
+				var comments []string
+				for _, c := range s.Comments {
+					comments = append(comments, strings.Join(strings.Fields(strings.ReplaceAll(c.Text, `"""`, "")), " "))
+				}
+				comment := strings.Join(comments, " + ")
+				got = append(got, strings.TrimSpace(fmt.Sprintf("%d %s: %s", s.Line, s.Name, comment)))
+			}
+			if !slices.Equal(got, c.want) {
+				t.Fatalf("want:\n%s\ngot:\n%s", strings.Join(c.want, "\n"), strings.Join(got, "\n"))
+			}
+		})
+	}
+}
+
+func TestIndexFollowsImports(t *testing.T) {
+	index := indexOf(t, files{
+		"web/tsconfig.json":     "{ \"extends\": \"./config/base\" }",
+		"web/config/base.json":  "{ // a comment\n \"compilerOptions\": { \"paths\": { \"@/*\": [\"../src/*\"], \"@/old/*\": [\"../src/none/*\"], \"@/old/order\": [\"../src/order\"], }, }, }",
+		"web/src/none/order.ts": "export class Order {}",
+		"web/src/exact.ts":      "import { Order } from '@/old/order'\nlet x: Order",
+		"web/src/pass.ts":       "import { Order } from './order'\nexport { Order }",
+		"web/src/passed.ts":     "import { Order } from './pass'\nlet x: Order",
+		"web/src/space.ts":      "export * as shop from './order'",
+		"web/src/spaced.ts":     "import { shop } from './space'\nnew shop.Order()",
+		"based/tsconfig.json":   "{ \"extends\": [\"./base.json\"] }",
+		"based/base.json":       "{ \"compilerOptions\": { \"baseUrl\": \"src\" } }",
+		"based/src/lib/a.ts":    "export const based = 1",
+		"based/src/b.ts":        "import { based } from 'lib/a'\nf(based)",
+		"index.ts":              "export const root = 1",
+		"root.ts":               "import { root } from '.'\nf(root)",
+		"web/src/order.ts":      "export class Order {}\nexport default function make() {}\nconst own = 1\nexport { own as shared }",
+		"web/src/index.ts":      "export * from './order.ts'\nexport { Order as Bought } from './order'",
+		"web/src/named.ts":      "import { type Order as O } from './order.js'\nlet x: O, y: O",
+		"web/src/alias.ts":      "import make, * as all from '@/order'\nmake(all.Order)",
+		"web/src/barrel.ts":     "import { Order, Bought, shared } from '.'\nf(Order, Bought, shared)",
+		"web/src/stranger.ts":   "import { Order } from 'orders'\nlet x: Order",
+
+		"go.mod":                "module x.test/shop // the shop\n",
+		"order/order.go":        "package order\ntype Order struct{}\nfunc helper() {}",
+		"order/same.go":         "package order\nvar o Order\nfunc f(Helper int) { _ = Helper }",
+		"order/export_test.go":  "package order\nvar Helper = helper",
+		"order/outside_test.go": "package order_test\nimport \"x.test/shop/order\"\nvar o = order.Helper",
+		"cmd/main.go":           "package main\nimport o \"x.test/shop/order\"\nvar x o.Order\nvar y o.Order",
+		"dot/main.go":           "package main\nimport . \"x.test/shop/order\"\nvar x Order",
+		"cmd/stranger.go":       "package main\nimport \"y.test/shop/order\"\nvar z order.Order",
+
+		"py/src/shop/__init__.py": "from .order import Order",
+		"py/src/shop/order.py":    "class Order: pass",
+		"py/src/shop/near.py":     "from . import order\nx = order.Order",
+		"py/tests/test_order.py":  "from shop.order import Order as O\nO()",
+		"py/tests/test_star.py":   "from shop.order import *\nprint(f'{Order}')",
+		"py/tests/test_shop.py":   "import shop\nfrom shop import Order\nshop.Order(Order)",
+	})
+	for ref, want := range map[string]map[string]int{
+		"web/src/order.ts#Order":      {"web/src/named.ts": 2, "web/src/alias.ts": 1, "web/src/barrel.ts": 2, "web/src/exact.ts": 1, "web/src/passed.ts": 1, "web/src/spaced.ts": 1},
+		"based/src/lib/a.ts#based":    {"based/src/b.ts": 1},
+		"index.ts#root":               {"root.ts": 1},
+		"web/src/order.ts#make":       {"web/src/alias.ts": 1},
+		"web/src/order.ts#own":        {"web/src/barrel.ts": 1},
+		"order/order.go#Order":        {"order/same.go": 1, "cmd/main.go": 2, "dot/main.go": 1},
+		"order/order.go#helper":       {"order/export_test.go": 1},
+		"order/export_test.go#Helper": {"order/outside_test.go": 1},
+		"py/src/shop/order.py#Order":  {"py/src/shop/near.py": 1, "py/tests/test_order.py": 1, "py/tests/test_shop.py": 2, "py/tests/test_star.py": 1},
+	} {
+		if len(index.Find(ref)) != 1 {
+			t.Errorf("%s: found %d times", ref, len(index.Find(ref)))
+		}
+		file, name, _ := strings.Cut(ref, "#")
+		if got := index.UsedIn(file, name); !maps.Equal(got, want) {
+			t.Errorf("%s: want %v, got %v", ref, want, got)
+		}
+	}
+}
+
+func TestAPathOfMethodsHasTheTestsOfTheirType(t *testing.T) {
+	index := indexOf(t, files{
+		"go.mod":         "module x.test/shop\n",
+		"order/order.go": "package order\ntype Order struct{}",
+		"order/close.go": "package order\nfunc (o Order) Close() {}",
+		"test/a_test.go": "package test\nimport \"x.test/shop/order\"\nvar o order.Order",
+	})
+	if users := index.UsersOf("order/close.go"); !users["test/a_test.go"] {
+		t.Fatalf("got %v", users)
 	}
 }

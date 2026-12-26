@@ -7,6 +7,7 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
@@ -14,11 +15,12 @@ import (
 
 const usage = `usage:
   norm check       [-root DIR] [-norm FILE] [-since REV]
-  norm context     [-root DIR] [-norm FILE] [TOPIC|TERM|RULE]
+  norm context     [-root DIR] [-norm FILE] [TOPIC|TERM|RULE|PATH]
   norm transitions [-root DIR] [-norm FILE] TERM
 
 -root is the project directory (default "."), -norm its model (default ROOT/norm.yaml).
-context without a name prints the map: the topics and their terms.
+context without a name prints the map: the topics and their terms. For a file or a folder, a path
+from the project directory, it prints the terms of its code and the rules of its tests.
 With -since, banned words in documents and code count only on the lines changed since the
 branch left the Git revision REV.
 `
@@ -59,7 +61,7 @@ func run(args []string, out io.Writer) error {
 	case *since != "":
 		return errors.New(usage)
 	case args[0] == "context" && flags.NArg() <= 1:
-		return printContext(*path, flags.Arg(0), out)
+		return printContext(*root, *path, flags.Arg(0), out)
 	case args[0] == "transitions" && flags.NArg() == 1:
 		return printTransitions(*path, flags.Arg(0), out)
 	}
@@ -73,22 +75,13 @@ func check(root, path, since string, out io.Writer) error {
 		return err
 	}
 
-	index, err := LoadIndex(norm, path)
-	if err != nil {
-		return err
-	}
-	if index != nil {
-		if err := index.Fresh(root); err != nil {
-			return err
-		}
-	}
 	var changed changedLines
 	if since != "" {
 		if changed, err = linesChangedSince(root, since); err != nil {
 			return err
 		}
 	}
-	projectProblems, err := CheckProject(norm, os.DirFS(root), index, changed)
+	projectProblems, err := CheckProject(norm, os.DirFS(root), changed)
 	if err != nil {
 		return err
 	}
@@ -112,7 +105,7 @@ func check(root, path, since string, out io.Writer) error {
 	return nil
 }
 
-func printContext(path, name string, out io.Writer) error {
+func printContext(root, path, name string, out io.Writer) error {
 	norm, err := Load(path)
 	if err != nil {
 		return err
@@ -121,8 +114,13 @@ func printContext(path, name string, out io.Writer) error {
 		fmt.Fprint(out, Map(norm))
 		return nil
 	}
+	project := os.DirFS(root)
 	if id := strings.ToUpper(name); norm.Rules[id].Text != "" {
-		fmt.Fprint(out, RuleContext(norm, id))
+		named, _, _, err := readTests(norm, newRuleIDs(norm), project)
+		if err != nil {
+			return err
+		}
+		fmt.Fprint(out, RuleContext(norm, named, id))
 		return nil
 	}
 	term, err := norm.Find(name)
@@ -131,9 +129,15 @@ func printContext(path, name string, out io.Writer) error {
 			fmt.Fprint(out, TopicContext(norm, topic))
 			return nil
 		}
+		place := filepath.ToSlash(filepath.Clean(name))
+		if _, missing := fs.Stat(project, place); missing != nil {
+			return err
+		}
+		text, err := PathContext(norm, project, place)
+		fmt.Fprint(out, text)
 		return err
 	}
-	index, err := LoadIndex(norm, path)
+	index, err := BuildIndex(norm, project)
 	if err != nil {
 		return err
 	}

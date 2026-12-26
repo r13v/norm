@@ -3,7 +3,7 @@
 Norm keeps what is true about a project in one place, `norm.yaml`: what its words mean, what must always hold, and how things change. It replaces a glossary that only people and models check.
 
 - `norm check` compares the file with the documents, the tests and the code. It uses no LLM. Exit code: 0 clean, 1 problems, 2 the command could not run.
-- `norm context TERM` prints all about one term, for an agent: definition, links, lifecycle, rules, code and who uses it. `norm context ORD-1` prints a rule and its terms, `norm context` the map of the project.
+- `norm context TERM` prints all about one term, for an agent: definition, links, lifecycle, rules, code and who uses it. `norm context ORD-1` prints a rule, its terms and its tests, `norm context src/orders` what to know before a change of that folder or file, `norm context` the map of the project.
 - `norm transitions TERM` prints the lifecycle of a term as JSON, for a test that replays it against the code.
 
 Take a binary from the [releases](https://github.com/r13v/norm/releases), or install it with mise or Go 1.27.5 or later:
@@ -32,11 +32,10 @@ terms:
       belongs to: { to: Order, count: "1" }   # 1, 0..1, 0..n, 1..n
 
 rules:
-  ORD-1:
-    text: A closed order takes no new item.
+  ORD-1: A closed order takes no new item.
 ```
 
-A **rule** is one thing that must always hold. Its ID connects it with the tests. `mark` is a regular expression of the place where a test names its rules, so an ID in a comment proves nothing; without `mark`, an ID anywhere in the file counts. `check` reports
+A **rule** is one thing that must always hold, in at most 60 words: a longer one is several rules. A rule with more than its text is written as `ORD-1: { text: …, about: […] }`. Its ID connects it with the tests. `mark` is a regular expression of the place where a test names its rules, so an ID in a comment proves nothing; without `mark`, an ID anywhere in the file counts. `check` reports
 
 - a rule that no test names. When there is a reason, write `untested: the reason` in the rule;
 - a test or a document that names a rule which does not exist;
@@ -120,7 +119,7 @@ The lifecycle is a description, and the code can differ. So a test of the projec
 ## Code
 
 ```yaml
-index: [".norm/code.scip"]      # SCIP indexes, as paths from the folder of norm.yaml
+code: ["src/**/*.ts"]          # Go, Python and TypeScript files, from the project root
 
 except:                         # an exception that allows nothing is an error
   - { word: purchase, in: "src/migrations/*", because: A migration keeps old names. }
@@ -133,18 +132,15 @@ terms:
     code: ["src/order.ts#Order", "src/order.ts#Order.close"]   # must exist
 ```
 
-Build the index from the project root before `norm check`:
+Norm parses the files itself at each run, so there is nothing to install or to build before. It checks that the code of each term exists, and looks for banned words in the names and the comments. The name of a member is `Type.member`, in Go also `Type.Method`.
 
-    scip-typescript index --output .norm/code.scip
-    scip-go index --output .norm/go.scip ./...
-
-`check` refuses an index that is older than a file in it. `context` reads the index as it is, so its users of a symbol can lag behind the code.
+With the code, `norm context Order` tells which files use the symbols of a term, and `norm context src/order.ts` finds the rules of a file by the tests that import it. Without `code`, a path gives only the rules of the tests that lie in it.
 
 ## Limits
 
 - Norm does not run tests. It sees only that a test names the rule and that the replay test exists. It does not compare links with the code.
 - A lifecycle has only variables with a few named values, at most 10000 states. Counters, clocks and several workers at once need a real model checker. It does not look for states without a way out.
-- In code, banned words are searched in the names that other files can see and in their comments. Local names, comments inside functions and string literals are not searched.
-- With `-since`, the place of a comment in the code is a guess: the lines right above the name.
-- A new file that is not in the index is not noticed until the index is built again.
+- In code, banned words are searched in the names outside functions and in their comments. Local names, comments inside functions and string literals are not searched.
+- The users of a symbol are found by imports and names, not by types: a local variable with the same name counts too, and nothing is said about the users of a member. Not followed: the names of an `await import(…)`, a default export of an expression such as `memo(View)`, and the `references` of a `tsconfig.json`.
+- The parser skips a piece of code with syntax newer than its grammar, and the definitions in it.
 - In the documents, code blocks are skipped. Banned words are also not searched in code spans and URLs.
