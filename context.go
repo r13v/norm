@@ -91,7 +91,7 @@ func RuleContext(norm Norm, id string) string {
 	return text
 }
 
-// termsIn finds the terms that a text names. In "outage mode" it finds the term Outage mode, not Outage.
+// termsIn finds the terms that a text names. In "order line" it finds the term Order line, not Order.
 func termsIn(norm Norm, text string) []string {
 	names := sortedKeys(norm.Terms)
 	slices.SortStableFunc(names, func(a, b string) int { return len(b) - len(a) })
