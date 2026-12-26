@@ -89,9 +89,6 @@ func CheckModel(norm Norm) []string {
 		if strings.TrimSpace(rule.Text) == "" {
 			report("rule %s: no text", id)
 		}
-		if len(rule.About) == 0 {
-			report("rule %s: about no term", id)
-		}
 		for _, term := range rule.About {
 			if _, ok := norm.Terms[term]; !ok {
 				report("rule %s: about unknown term %q", id, term)
@@ -107,9 +104,6 @@ func CheckModel(norm Norm) []string {
 			if l == nil {
 				report("rule %s: never names %q, which has no lifecycle", id, term)
 				continue
-			}
-			if !slices.Contains(rule.About, term) {
-				report("rule %s: never names %q, but about does not", id, term)
 			}
 			if len(lives[term].states) == 0 {
 				continue // The lifecycle is reported already.
@@ -132,10 +126,6 @@ func CheckModel(norm Norm) []string {
 // on the changed lines.
 func CheckProject(norm Norm, project fs.FS, index *Index, changed changedLines) ([]string, error) {
 	docs, err := readDocs(norm, project)
-	if err != nil {
-		return nil, err
-	}
-	tests, err := expand(project, "tests", norm.Tests)
 	if err != nil {
 		return nil, err
 	}
@@ -164,7 +154,7 @@ func CheckProject(norm Norm, project fs.FS, index *Index, changed changedLines) 
 
 	ids := newRuleIDs(norm)
 	problems = append(problems, checkMentions(norm, ids, docs)...)
-	testProblems, err := checkTests(norm, ids, project, tests)
+	testProblems, err := checkTests(norm, ids, project)
 	if err != nil {
 		return nil, err
 	}
@@ -213,8 +203,8 @@ func (r ruleIDs) unknown(where, text string) []string {
 	return problems
 }
 
-// checkMentions checks the rule IDs in the rules and in the documents. The text of a rule lives in
-// the norm only, so a document must not state it again.
+// checkMentions checks the rule IDs in the rules and in the documents. The norm is the only place
+// that states rules, so a document must not state one, known or not.
 func checkMentions(norm Norm, ids ruleIDs, docs []docLine) []string {
 	var problems []string
 	for _, id := range sortedKeys(norm.Rules) {
@@ -222,10 +212,15 @@ func checkMentions(norm Norm, ids ruleIDs, docs []docLine) []string {
 	}
 	for _, line := range docs {
 		where := fmt.Sprintf("%s:%d", line.File, line.Number)
-		problems = append(problems, ids.unknown(where, line.Text)...)
-		if m := ruleLine.FindStringSubmatch(line.Text); m != nil && norm.Rules[m[1]].Text != "" {
-			problems = append(problems, fmt.Sprintf("%s: states %s, whose text is in the norm", where, m[1]))
+		if m := ruleLine.FindStringSubmatch(line.Text); m != nil {
+			problem := "%s: states %s, whose text is in the norm"
+			if _, ok := norm.Rules[m[1]]; !ok {
+				problem = "%s: states %s, which belongs in the norm"
+			}
+			problems = append(problems, fmt.Sprintf(problem, where, m[1]))
+			continue
 		}
+		problems = append(problems, ids.unknown(where, line.Text)...)
 	}
 
 	return problems
@@ -286,20 +281,48 @@ func expand(project fs.FS, field string, globs []string) ([]string, error) {
 
 // checkTests links rules and tests by ID, and a lifecycle with the test file that it names. A link
 // proves that a test names the thing, not that it checks it.
-func checkTests(norm Norm, ids ruleIDs, project fs.FS, tests []string) ([]string, error) {
+func checkTests(norm Norm, ids ruleIDs, project fs.FS) ([]string, error) {
 	var problems []string
-	named := map[string]bool{}
-	for _, file := range tests {
-		data, err := fs.ReadFile(project, file)
+	named, tests := map[string]bool{}, map[string]bool{}
+	for _, suite := range norm.Tests {
+		mark, err := regexp.Compile(suite.Mark)
+		if err != nil {
+			return nil, fmt.Errorf("tests: %q: mark: %w", suite.Files, err)
+		}
+		files, err := expand(project, "tests", []string{suite.Files})
 		if err != nil {
 			return nil, err
 		}
 
-		for i, line := range strings.Split(string(data), "\n") {
-			for _, id := range ids.in(line) {
-				named[id] = true
+		marked := false
+		for _, file := range files {
+			data, err := fs.ReadFile(project, file)
+			if err != nil {
+				return nil, err
 			}
-			problems = append(problems, ids.unknown(fmt.Sprintf("%s:%d", file, i+1), line)...)
+
+			text := string(data)
+			places := []string{text}
+			if suite.Mark != "" {
+				places = mark.FindAllString(text, -1)
+			}
+			for _, place := range places {
+				for _, id := range ids.in(place) {
+					named[id], marked = true, true
+				}
+			}
+
+			// A file of two suites is read twice, but its unknown rules are reported once.
+			if tests[file] {
+				continue
+			}
+			tests[file] = true
+			for i, line := range strings.Split(text, "\n") {
+				problems = append(problems, ids.unknown(fmt.Sprintf("%s:%d", file, i+1), line)...)
+			}
+		}
+		if suite.Mark != "" && !marked {
+			problems = append(problems, fmt.Sprintf("tests %q: the mark finds no rule", suite.Files))
 		}
 	}
 
@@ -324,7 +347,7 @@ func checkTests(norm Norm, ids ruleIDs, project fs.FS, tests []string) ([]string
 			problem = "no replay test"
 		case l.Replay != "" && excused:
 			problem = "marked untested, but has a replay test"
-		case l.Replay != "" && !slices.Contains(tests, l.Replay):
+		case l.Replay != "" && !tests[l.Replay]:
 			problem = fmt.Sprintf("replay %q is not one of the tests", l.Replay)
 		}
 		if problem != "" {

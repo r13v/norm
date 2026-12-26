@@ -18,7 +18,7 @@ import (
 
 const good = `
 docs: ["docs/*.md"]
-tests: ["**/*_test.go"]
+tests: [{ files: "**/*_test.go", mark: 'rules\([^)]*\)' }]
 index: [code.scip]
 except:
   - { word: case, phrase: in any case, because: Plain English. }
@@ -49,10 +49,10 @@ rules:
     never: { Order: { freeze: "on", status: active } }
 `
 
-const goodTest = "// ORD-1\n"
+const goodTest = "rules(1,\n\"ORD-1\")\n"
 
 const goodDoc = "A freeze pauses orders (ORD-1).\n" +
-	"- API-1. A rule of another part of the project.\n" +
+	"- UTF-8 is no rule.\n" +
 	"In any case, an order closes. In code it is `case`.\n" +
 	"```\ncase 1\n```\n" +
 	"A showcase, a use-case and a case_id are fine: https://x.test/case\n"
@@ -176,7 +176,6 @@ func TestCheckReportsExactlyTheBrokenPart(t *testing.T) {
 		"never without a condition":   {old: "{ freeze: \"on\", status: active } }\n", new: "{} }\n", want: "rule ORD-1: never: empty condition"},
 		"never of two terms":          {old: "status: active } }\n", new: "status: active }, Item: { a: b } }\n", want: "rule ORD-1: never names 2 terms, want one"},
 		"never without a lifecycle":   {old: "never: { Order:", new: "never: { Item:", want: `rule ORD-1: never names "Item", which has no lifecycle`},
-		"never outside about":         {old: "about: [Order, Item]", new: "about: [Item]", want: `rule ORD-1: never names "Order", but about does not`},
 		"empty when":                  {old: "- { set: { freeze: \"on\" } }", new: "- { when: {}, set: { freeze: \"on\" } }", want: lifecycleProblem + `event "freeze", case 2: empty condition`},
 		"empty list of values":        {old: "[active, paused]", new: "[]", want: lifecycleProblem + `event "close", case 1: "status" has no value`},
 		"banned word in an event":     {old: "        close:\n", new: "        close case:\n", want: lifecycleProblem + `"close case": "case" is banned, use "Order"`},
@@ -189,10 +188,10 @@ func TestCheckReportsExactlyTheBrokenPart(t *testing.T) {
 		"replay outside the tests":    {old: "pkg/a_test.go", new: "docs/a.md", want: lifecycleProblem + `replay "docs/a.md" is not one of the tests`},
 		"avoided word is banned":      {old: "avoid: [basket]", new: "avoid: [Case]", want: `term "Order": avoid "Case" is its own name or banned word`},
 		"empty word to avoid":         {old: "avoid: [basket]", new: "avoid: [\" \"]", want: `term "Order": empty word to avoid`},
-		"rule about no term":          {old: "    about: [Order, Item]\n    never: { Order: { freeze: \"on\", status: active } }\n", new: "", want: "rule ORD-1: about no term"},
+		"rule stated in a document":   {doc: goodDoc + "- API-1. An order has an ID.", want: "docs/a.md:8: states API-1, which belongs in the norm"},
 		"rule about an unknown":       {old: "about: [Order, Item]", new: "about: [Order, Run]", want: `rule ORD-1: about unknown term "Run"`},
 		"rule without a text":         {old: "text: While sales are frozen, no order is active.", new: "text: \" \"", want: "rule ORD-1: no text"},
-		"malformed rule ID":           {old: "rules:\n", new: "rules:\n  freeze: { text: Text., about: [Order], untested: Later. }\n", want: `rule "freeze": ID must look like ABC-1`},
+		"malformed rule ID":           {old: "rules:\n", new: "rules:\n  freeze: { text: Text., untested: Later. }\n", want: `rule "freeze": ID must look like ABC-1`},
 		"rule names an unknown one":   {old: "While sales are frozen", new: "Unlike ORD-7, while sales are frozen", want: "rule ORD-1: names unknown rule ORD-7"},
 		"banned word in a rule":       {old: "no order is active.", new: "no case is active.", want: `rule ORD-1: "case" is banned, use "Order"`},
 		"text copied to a document":   {doc: goodDoc + "- ORD-1. While sales are frozen, no order is active.", want: "docs/a.md:8: states ORD-1, whose text is in the norm"},
@@ -209,9 +208,9 @@ func TestCheckReportsExactlyTheBrokenPart(t *testing.T) {
 		"banned word in a definition": {old: "One product in it.", new: "One product of a case.", want: `term "Item": "case" is banned, use "Order"`},
 		"banned word in a document":   {doc: goodDoc + "The Cases close.", want: `docs/a.md:8: "case" is banned, use "Order"`},
 		"banned Cyrillic word":        {doc: goodDoc + "Это покупка.", want: `docs/a.md:8: "покупка" is banned, use "Order"`},
-		"rule without a test":         {test: "// nothing", want: "rule ORD-1: no test names it"},
-		"test names a removed rule":   {test: goodTest + "\n// ORD-9", want: "pkg/a_test.go:3: names unknown rule ORD-9"},
-		"a longer ID is another rule": {test: goodTest + "\n// ORD-1.2", want: "pkg/a_test.go:3: names unknown rule ORD-1.2"},
+		"rule without a test":         {test: "// ORD-1\nrules(\"ORD-2.1\")", old: "rules:\n", new: "rules:\n  ORD-2.1: { text: Text. }\n", want: "rule ORD-1: no test names it"},
+		"test names a removed rule":   {test: goodTest + "// ORD-9", want: "pkg/a_test.go:3: names unknown rule ORD-9"},
+		"a longer ID is another rule": {test: goodTest + "// ORD-1.2", want: "pkg/a_test.go:3: names unknown rule ORD-1.2"},
 		"stale untested mark":         {old: "    about: [Order, Item]", new: "    untested: Too slow.\n    about: [Order, Item]", want: "rule ORD-1: marked untested, but a test names it"},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -235,8 +234,8 @@ func TestCheckReportsExactlyTheBrokenPart(t *testing.T) {
 }
 
 func TestCheckAcceptsAnUntestedRuleWithAReason(t *testing.T) {
-	norm := good + "    untested: Too slow.\n"
-	if out, err := runNorm(t, norm, goodDoc, "// nothing", "check"); err != nil {
+	norm := strings.Replace(good, "tests: [", "tests: [{ files: pkg/b_test.go }, ", 1) + "    untested: Too slow.\n" + "  ORD-2: { text: A rule about no term. }\n"
+	if out, err := runNorm(t, norm, goodDoc, "rules(\"ORD-2\")", "check"); err != nil {
 		t.Fatalf("err %v, out:\n%s", err, out)
 	}
 }
@@ -255,6 +254,9 @@ func TestCheckRefusesAFileItCannotTrust(t *testing.T) {
 		"unknown key in a case": {"- { set: { freeze: \"on\" } }", "- { sets: { freeze: \"on\" } }", "sets"},
 		"removed key":           {"    banned:", "    starts: [active]\n    banned:", "starts"},
 		"glob without a match":  {"docs/*.md", "doc/*.md", "matches no file"},
+		"include of nothing":    {"docs:", "include: [\"parts/*.yaml\"]\ndocs:", "include: \"parts/*.yaml\" matches no file"},
+		"tests without a match": {"**/*_test.go", "**/*.spec.ts", "matches no file"},
+		"broken mark":           {"[^)]*", "[^", "mark: error parsing regexp"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			_, err := runNorm(t, strings.Replace(good, c.old, c.new, 1), goodDoc, goodTest, "check")
@@ -311,12 +313,31 @@ func TestContextGivesARuleAndItsTerms(t *testing.T) {
 
 While sales are frozen, no order is active. (never Order: freeze is on and status is active)
 
-## About
+## Terms
 
-- Order: What a customer buys.
 - Item: One product in it.
+- Order: What a customer buys.
 `
 	if err != nil || out != want {
+		t.Fatalf("err %v, out:\n%s", err, out)
+	}
+}
+
+func TestContextFindsTheRulesThatNameTheTerm(t *testing.T) {
+	norm := strings.Replace(good, "  Item:\n", "  Order line: { is: One row. }\n  Item:\n", 1) + `
+  ORD-2: { text: "An order line has one item, and one two three four five six seven eight nine ten." }
+  ORD-3: { text: Orders close. }
+`
+	for name, want := range map[string]string{
+		"order":      "\n## Rules that name it\n\nThe beginning of each; `norm context ID` gives the rule.\n\n- ORD-3. Orders close.\n\n",
+		"order line": "- ORD-2. An order line has one item, and one two three four five six seven eight nine …\n",
+	} {
+		if out, err := runNorm(t, norm, goodDoc, goodTest, "context", name); err != nil || !strings.Contains(out, want) {
+			t.Errorf("%s: err %v, out:\n%s", name, err, out)
+		}
+	}
+	out, err := runNorm(t, norm, goodDoc, goodTest, "context", "ORD-2")
+	if err != nil || !strings.HasSuffix(out, "ten.\n\n## Terms\n\n- Item: One product in it.\n- Order line: One row.\n") {
 		t.Fatalf("err %v, out:\n%s", err, out)
 	}
 }
@@ -566,9 +587,39 @@ func TestABrokenRuleComesWithAShortestPath(t *testing.T) {
 	}
 }
 
+func TestTheNormCanIncludeFiles(t *testing.T) {
+	head, rules, _ := strings.Cut(good, "rules:")
+	root := project(t, "include: [\"parts/*.yaml\"]"+head, goodDoc, goodTest, goodCode)
+	if err := os.Mkdir(filepath.Join(root, "parts"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	write(t, root, "parts/rules.yaml", "rules:"+rules)
+	write(t, root, "parts/terms.yaml", "terms: { Cart: { is: A basket. } }")
+	if out, err := runIn(root, "check"); err != nil || out != "ok: 3 terms, 1 rules\n" {
+		t.Fatalf("err %v, out:\n%s", err, out)
+	}
+
+	for text, want := range map[string]string{
+		"terms: { Item: { is: Twin. } }":    `terms.yaml: "Item" is already in`,
+		"rules: { ORD-1: { text: Twin. } }": `terms.yaml: "ORD-1" is already in`,
+		"docs: [x]":                         "terms.yaml",
+		"terms: { Cart: { is: } }":          "terms.yaml: terms → Cart → is has no value",
+	} {
+		write(t, root, "parts/terms.yaml", text)
+		if _, err := runIn(root, "check"); err == nil || errors.Is(err, errProblems) || !strings.Contains(err.Error(), want) {
+			t.Errorf("%s: got %v", text, err)
+		}
+	}
+}
+
 func TestCheckAcceptsANormWithoutRules(t *testing.T) {
 	norm, _, _ := strings.Cut(good, "rules:")
 	out, err := runNorm(t, norm, goodDoc, "// utf-8", "check")
+	if !errors.Is(err, errProblems) || out != "tests \"**/*_test.go\": the mark finds no rule\n1 problems\n" {
+		t.Fatalf("a mark without a rule: err %v, out:\n%s", err, out)
+	}
+	norm = strings.Replace(norm, ", mark: 'rules\\([^)]*\\)'", "", 1)
+	out, err = runNorm(t, norm, goodDoc, "// utf-8", "check")
 	if err != nil || out != "ok: 2 terms, 0 rules\n" {
 		t.Fatalf("err %v, out:\n%s", err, out)
 	}

@@ -43,19 +43,24 @@ func Context(norm Norm, index *Index, name string) string {
 		fmt.Fprintf(&b, "\n## Lifecycle\n\n%s", lifecycleText(*t.Lifecycle))
 	}
 
-	var about []string
+	var about, naming strings.Builder
 	for _, id := range sortedKeys(norm.Rules) {
 		rule := norm.Rules[id]
-		if !slices.Contains(rule.About, name) {
-			continue
-		}
-		about = append(about, fmt.Sprintf("- %s. %s\n", id, ruleText(rule)))
-		for _, term := range rule.About {
-			neighbors[term] = true
+		_, limited := rule.Never[name]
+		if limited || slices.Contains(rule.About, name) {
+			fmt.Fprintf(&about, "- %s. %s\n", id, ruleText(rule))
+			for _, term := range rule.About {
+				neighbors[term] = true
+			}
+		} else if slices.Contains(termsIn(norm, rule.Text), name) {
+			fmt.Fprintf(&naming, "- %s. %s\n", id, beginning(rule.Text))
 		}
 	}
-	if len(about) > 0 {
-		fmt.Fprintf(&b, "\n## Must hold\n\n%s", strings.Join(about, ""))
+	if about.Len() > 0 {
+		fmt.Fprintf(&b, "\n## Must hold\n\n%s", about.String())
+	}
+	if naming.Len() > 0 {
+		fmt.Fprintf(&b, "\n## Rules that name it\n\nThe beginning of each; `norm context ID` gives the rule.\n\n%s", naming.String())
 	}
 
 	if len(t.Code) > 0 {
@@ -76,8 +81,46 @@ func Context(norm Norm, index *Index, name string) string {
 // RuleContext renders one rule and the definitions of its terms.
 func RuleContext(norm Norm, id string) string {
 	rule := norm.Rules[id]
+	terms := slices.Concat(rule.About, sortedKeys(rule.Never), termsIn(norm, rule.Text))
+	slices.Sort(terms)
+	text := fmt.Sprintf("# %s\n\n%s\n", id, ruleText(rule))
+	if len(terms) > 0 {
+		text += "\n## Terms\n\n" + definitions(norm, slices.Compact(terms))
+	}
 
-	return fmt.Sprintf("# %s\n\n%s\n\n## About\n\n%s", id, ruleText(rule), definitions(norm, rule.About))
+	return text
+}
+
+// termsIn finds the terms that a text names. In "outage mode" it finds the term Outage mode, not Outage.
+func termsIn(norm Norm, text string) []string {
+	names := sortedKeys(norm.Terms)
+	slices.SortStableFunc(names, func(a, b string) int { return len(b) - len(a) })
+
+	var found []string
+	for _, name := range names {
+		at := findWord(wordPattern(name), text)
+		if len(at) == 0 {
+			continue
+		}
+		found = append(found, name)
+		for _, span := range slices.Backward(at) {
+			text = text[:span[0]] + "." + text[span[1]:]
+		}
+	}
+
+	return found
+}
+
+// shownWords is enough to tell what a rule is about.
+const shownWords = 16
+
+func beginning(text string) string {
+	words := strings.Fields(text)
+	if len(words) <= shownWords {
+		return strings.Join(words, " ")
+	}
+
+	return strings.Join(words[:shownWords], " ") + " …"
 }
 
 func ruleText(rule Rule) string {

@@ -1,8 +1,10 @@
 package main
 
 import (
+	"errors"
 	"fmt"
 	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 
@@ -11,14 +13,25 @@ import (
 
 // Norm is the whole model of one project: what exists and what must hold.
 type Norm struct {
-	// Docs and Tests are globs from the project root.
+	// Include lists globs of more files with terms and rules, from the folder of the norm file.
+	Include []string `yaml:"include"`
+	// Docs are globs from the project root.
 	Docs  []string `yaml:"docs"`
-	Tests []string `yaml:"tests"`
+	Tests []Suite  `yaml:"tests"`
 	// Index lists the SCIP indexes of the code, as paths from the folder of the norm file.
 	Index  []string        `yaml:"index"`
 	Except []Exception     `yaml:"except"`
 	Terms  map[string]Term `yaml:"terms"`
 	Rules  map[string]Rule `yaml:"rules"`
+}
+
+// Suite is a set of test files that name rules in the same way.
+type Suite struct {
+	// Files is a glob from the project root.
+	Files string `yaml:"files"`
+	// Mark is a regular expression of the place where a test names its rules. An ID elsewhere, such
+	// as in a comment, links nothing. Without a mark, an ID anywhere in the file counts.
+	Mark string `yaml:"mark"`
 }
 
 // Exception allows a banned word in some files, inside a phrase with another meaning, or both.
@@ -49,7 +62,8 @@ type Link struct {
 
 // Rule is one thing that must always hold. Documents and tests name it by its ID.
 type Rule struct {
-	Text  string   `yaml:"text"`
+	Text string `yaml:"text"`
+	// About names the terms that the text does not name itself.
 	About []string `yaml:"about"`
 	// Never is the state that breaks the rule: one term and a condition on its lifecycle.
 	Never map[string]Condition `yaml:"never"`
@@ -57,31 +71,92 @@ type Rule struct {
 	Untested string `yaml:"untested"`
 }
 
-// Load reads a norm file. An unknown, repeated or blank key is an error, so a slip cannot hide a rule.
+// Load reads a norm file and the files that it includes. An unknown, repeated or blank key is an
+// error, so a slip cannot hide a rule.
 func Load(path string) (Norm, error) {
-	data, err := os.ReadFile(path)
-	if err != nil {
+	var norm Norm
+	if err := decode(path, &norm); err != nil {
 		return Norm{}, err
 	}
 
-	var raw any
-	if err := yaml.Unmarshal(data, &raw); err != nil {
+	dir := filepath.Dir(path)
+	files, err := expand(os.DirFS(dir), "include", norm.Include)
+	if err != nil {
 		return Norm{}, fmt.Errorf("%s: %w", path, err)
 	}
-	if at := blank(raw); at != "" {
-		return Norm{}, fmt.Errorf("%s: %s has no value", path, at)
+	terms, rules := merged[Term]{}, merged[Rule]{}
+	if err := errors.Join(terms.add(path, norm.Terms), rules.add(path, norm.Rules)); err != nil {
+		return Norm{}, err
 	}
-
-	var norm Norm
-	if err := yaml.UnmarshalWithOptions(data, &norm, yaml.Strict()); err != nil {
-		return Norm{}, fmt.Errorf("%s: %w", path, err)
+	for _, file := range files {
+		file = filepath.Join(dir, file)
+		var part struct {
+			Terms map[string]Term `yaml:"terms"`
+			Rules map[string]Rule `yaml:"rules"`
+		}
+		if err := decode(file, &part); err != nil {
+			return Norm{}, err
+		}
+		if err := errors.Join(terms.add(file, part.Terms), rules.add(file, part.Rules)); err != nil {
+			return Norm{}, err
+		}
 	}
+	norm.Terms, norm.Rules = terms.values(), rules.values()
 
 	if len(norm.Terms) == 0 {
 		return Norm{}, fmt.Errorf("%s: no terms", path)
 	}
 
 	return norm, nil
+}
+
+func decode(path string, into any) error {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return err
+	}
+
+	var raw any
+	if err := yaml.Unmarshal(data, &raw); err != nil {
+		return fmt.Errorf("%s: %w", path, err)
+	}
+	if at := blank(raw); at != "" {
+		return fmt.Errorf("%s: %s has no value", path, at)
+	}
+	if err := yaml.UnmarshalWithOptions(data, into, yaml.Strict()); err != nil {
+		return fmt.Errorf("%s: %w", path, err)
+	}
+
+	return nil
+}
+
+// merged collects the entries of several files and remembers the file of each.
+type merged[V any] map[string]struct {
+	value V
+	file  string
+}
+
+func (m merged[V]) add(file string, entries map[string]V) error {
+	for _, key := range sortedKeys(entries) {
+		if other, taken := m[key]; taken {
+			return fmt.Errorf("%s: %q is already in %s", file, key, other.file)
+		}
+		m[key] = struct {
+			value V
+			file  string
+		}{entries[key], file}
+	}
+
+	return nil
+}
+
+func (m merged[V]) values() map[string]V {
+	values := map[string]V{}
+	for key, entry := range m {
+		values[key] = entry.value
+	}
+
+	return values
 }
 
 // Find looks a term up without regard to case. The error for another word names the likely terms.

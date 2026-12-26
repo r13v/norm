@@ -17,7 +17,9 @@ Terms and rules are enough for most projects:
 
 ```yaml
 docs: ["docs/*.md"]
-tests: ["src/**/*.test.ts"]
+tests:
+  - files: "src/**/*.test.ts"
+    mark: '\[[A-Z]+-[^\]]*\]'      # a test names its rules in its title: "Closing is final [ORD-1]"
 
 terms:
   Order:
@@ -32,16 +34,27 @@ terms:
 rules:
   ORD-1:
     text: A closed order takes no new item.
-    about: [Order, Item]
 ```
 
-A **rule** is one thing that must always hold. Its ID connects it with the tests: a test names `ORD-1`, for example in its title. `check` reports
+A **rule** is one thing that must always hold. Its ID connects it with the tests. `mark` is a regular expression of the place where a test names its rules, so an ID in a comment proves nothing; without `mark`, an ID anywhere in the file counts. `check` reports
 
 - a rule that no test names. When there is a reason, write `untested: the reason` in the rule;
 - a test or a document that names a rule which does not exist;
-- a document that states the rule again as `- ORD-1. …`: the text lives here, other places give the ID;
+- a document that states a rule as `- ORD-1. …`: the text lives here, other places give the ID;
 - a banned word in the definitions, the rules, the documents and the code;
 - a link or a rule about an unknown term.
+
+`norm context Order` lists the rules whose text names an order. When a rule does not name its term, add `about: [Order]`.
+
+### Several files
+
+When the file grows, keep the settings in `norm.yaml` and move terms and rules to files by topic:
+
+```yaml
+include: ["norm/*.yaml"]        # from the folder of norm.yaml
+```
+
+An included file has only `terms` and `rules`. A term or a rule in two files is an error.
 
 ### In a project with old documents
 
@@ -70,7 +83,6 @@ terms:
 rules:
   ORD-2:
     text: While sales are frozen, no order is active.
-    about: [Order]
     never: { Order: { freeze: "on", status: active } }
 ```
 
