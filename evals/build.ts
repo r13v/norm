@@ -48,7 +48,7 @@ const told: Record<(typeof ARMS)[number], string> = {
 	none: "",
 	md: "\nThe rules and terms of this project are in `docs/rules/*.md`, one file for each topic. Before you change a file, read the rules about it. Tests name a rule by its ID.\n",
 	// The text that the skill of norm recommends.
-	norm: "\nThe rules and terms of this project are in `norm.yaml`. Before you change a file, run `norm context <file>`. After the change, run `norm check`. `norm skill` explains the rest.\n",
+	norm: "\nThe rules and terms of this project are in `norm.yaml`. Before you change a file, run `norm context <file>`. After the change, run `norm check`. For more instructions, run `norm skill`.\n",
 }
 
 function markdown(name: string, topic: Topic) {
