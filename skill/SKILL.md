@@ -46,11 +46,15 @@ Before you edit the norm, run `norm skill references/norm-yaml.md`. It describes
 - **Documents**: write the ID of the rule, not its text.
 - **`untested`**: use it only when a test cannot prove the rule. Write the reason.
 
+## Adding to a norm
+
+When the project has a norm, `norm draft <folder>` prints only what the norm does not have: the tests that name no rule, and the definitions that are the code of no term. Use it to find the behavior that tests prove and the norm does not state. The command prints one line when nothing is left.
+
 ## Starting a norm
 
 1. Read the glossary, the specs, the decision records, the code comments and the test names of the project.
 2. Create `norm.yaml` with `docs`, `tests` and `code`.
-3. Run `norm draft <folder>` for a folder that has tests. It prints a draft of a topic: a rule for each test, and a term for each definition of the folder that a test uses. The draft is material, not a topic: `norm draft` checks nothing.
+3. Run `norm draft <folder>` for a folder that has tests. It prints a draft of a topic: a rule for each test, and a term for each definition of the folder that a test and other code use. Tests of one group that start with the same three words are one rule. The draft is material, not a topic: `norm draft` checks nothing.
 4. Add five to ten terms. Write what each one is in the words of the product, not of the code.
 5. Add the rules that the code does not make clear. Move their text from the documents to the norm, and leave the ID in the document. From the draft, join the test names that state one rule, and remove the ones that state none.
 6. Add the ID of each rule to the tests that prove it.

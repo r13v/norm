@@ -1022,15 +1022,17 @@ func TestCheckSincePrintsTheRulesOfTheChangedFiles(t *testing.T) {
 	}
 }
 
-func TestDraftProposesARuleForEachTestAndATermThatATestUses(t *testing.T) {
+func TestDraftProposesARuleForEachTestAndATermThatATestAndOtherCodeUse(t *testing.T) {
 	project := fstest.MapFS{
-		"src/orderLine/line.ts":                {Data: []byte("export class OrderLine {}\nexport class Unused {}\nexport const MAX_LINES = 3\n")},
-		"src/orderLine/line.test.ts":           {Data: []byte("import { OrderLine } from './line'\ndescribe('OrderLine', () => {\n  it('keeps its price', () => { new OrderLine() })\n  it.each([1, 2])(`refuses a count of\n    zero`, () => {})\n})\ntest.skip('stands alone', () => {})\n")},
+		"src/orderLine/line.ts":                {Data: []byte("export class OrderLine {}\nexport class Unused {}\nexport class FakeLine {}\nexport const MAX_LINES = 3\n")},
+		"src/shop.ts":                          {Data: []byte("import { OrderLine, Unused } from './orderLine/line'\nf(OrderLine, Unused)\n")},
+		"src/shop.test.ts":                     {Data: []byte("it('is in another folder', () => {})\n")},
+		"src/orderLine/line.test.ts":           {Data: []byte("import { OrderLine } from './line'\ndescribe('OrderLine', () => {\n  it('keeps its price', () => { new OrderLine(new FakeLine()) })\n  it('should return correct price', () => {})\n  it('should return correct count', () => {})\n  it('should return correct tax and more', () => {})\n  it('should return correct', () => {})\n  it.each([1, 2])(`refuses a count of\n    zero`, () => {})\n})\ntest.skip('stands alone', () => {})\n")},
 		"src/orderLine/line_test.go":           {Data: []byte("package line\n\nfunc TestLineKeepsItsOrder(t *testing.T) {}\n\nfunc helper() {}\n")},
 		"src/orderLine/test_line.py":           {Data: []byte("def test_line_has_a_price():\n    pass\n")},
 		"src/orderLine/node_modules/x.test.ts": {Data: []byte("it('is not ours', () => {})\n")},
 	}
-	got, err := Draft(project, "src/orderLine")
+	got, err := Draft(Norm{}, project, "src/orderLine")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1044,23 +1046,32 @@ terms:
 rules:
   # src/orderLine/line.test.ts
   OL-1: "OrderLine: keeps its price" # line 3
-  OL-2: "OrderLine: refuses a count of zero" # line 4
-  OL-3: "stands alone" # line 7
+  OL-2: "OrderLine: should return correct …" # 3 tests, lines 4 to 6
+  OL-3: "OrderLine: should return correct" # line 7
+  OL-4: "OrderLine: refuses a count of zero" # line 8
+  OL-5: "stands alone" # line 11
   # src/orderLine/line_test.go
-  OL-4: "Line Keeps Its Order" # line 3
+  OL-6: "Line Keeps Its Order" # line 3
   # src/orderLine/test_line.py
-  OL-5: "line has a price" # line 1
+  OL-7: "line has a price" # line 1
 `
 	if got != want {
 		t.Errorf("got:\n%s\nwant:\n%s", got, want)
 	}
 
 	var norm Norm
-	if err := yaml.Unmarshal([]byte(got), &norm); err != nil || len(norm.Rules) != 5 || len(norm.Terms) != 1 {
+	if err := yaml.Unmarshal([]byte(got), &norm); err != nil || len(norm.Rules) != 7 || len(norm.Terms) != 1 {
 		t.Errorf("the draft is no topic: %v, %d rules, %d terms", err, len(norm.Rules), len(norm.Terms))
 	}
 
-	if _, err := Draft(project, "docs"); err == nil {
+	has := Norm{Terms: map[string]Term{"Order line": {Code: []string{"src/orderLine/line.ts#OrderLine"}}}, Rules: map[string]Rule{"OL-1": {}, "OL-4.2": {}, "OLD-9": {}}}
+	project["src/orderLine/line.test.ts"] = &fstest.MapFile{Data: []byte("it('keeps its price [OL-1]', () => {})\nit('is new', () => {})\n")}
+	got, err = Draft(has, project, "src/orderLine")
+	if err != nil || strings.Contains(got, "terms:") || strings.Contains(got, "keeps its price") || !strings.Contains(got, `OL-5: "is new" # line 2`) {
+		t.Errorf("err %v, with a norm:\n%s", err, got)
+	}
+
+	if _, err := Draft(Norm{}, project, "docs"); err == nil {
 		t.Error("a folder without tests gave a draft")
 	}
 }

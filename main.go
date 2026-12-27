@@ -35,7 +35,8 @@ More:
   norm transitions TERM            The lifecycle of a term as JSON, for a test that replays it
   norm chart TERM                  The lifecycle of a term as a Mermaid chart of its states
   norm draft src/orders            A draft of a topic from the tests of a folder: a rule for each test,
-                                   a term for each definition that a test uses. It needs no norm.yaml
+                                   a term for each definition that a test uses. It needs no norm.yaml,
+                                   and with one it prints only what the norm does not have
   norm skill                       The guide for agents: how to use, write and start a norm
   norm skill references/norm-yaml.md
                                    All fields of norm.yaml, and what check reports
@@ -94,7 +95,12 @@ func run(args []string, out io.Writer) error {
 		fmt.Fprint(out, text)
 		return err
 	case args[0] == "draft" && flags.NArg() == 1:
-		text, err := Draft(os.DirFS(*root), filepath.ToSlash(flags.Arg(0)))
+		// A project without a norm gets a draft of everything.
+		norm, err := Load(*root, *path)
+		if err != nil && !errors.Is(err, fs.ErrNotExist) {
+			return err
+		}
+		text, err := Draft(norm, os.DirFS(*root), filepath.ToSlash(flags.Arg(0)))
 		fmt.Fprint(out, text)
 		return err
 	case args[0] == "context":

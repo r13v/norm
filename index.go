@@ -60,18 +60,26 @@ func BuildIndex(norm Norm, project fs.FS) (*Index, error) {
 		}
 	}
 
-	code := len(files)
+	var others []string
 	for _, suite := range norm.Tests {
 		tests, err := expand(project, "tests", []string{suite.Files})
 		if err != nil {
 			return nil, err
 		}
 		for _, file := range tests {
-			if languages[path.Ext(file)] != nil && !slices.Contains(files, file) {
-				files = append(files, file)
+			if languages[path.Ext(file)] != nil && !slices.Contains(files, file) && !slices.Contains(others, file) {
+				others = append(others, file)
 			}
 		}
 	}
+
+	return indexOfFiles(project, files, others)
+}
+
+// indexOfFiles reads the code, and the other files only for what they use.
+func indexOfFiles(project fs.FS, files, others []string) (*Index, error) {
+	code := len(files)
+	files = slices.Concat(files, others)
 
 	sources := make([]*source, len(files))
 	failures := make([]error, len(files))
