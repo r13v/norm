@@ -27,7 +27,7 @@ If the task contradicts a rule, stop. Give the user the ID and the text of the r
 
 1. For each rule that the change affects, make sure that a test proves it. Put the ID in the test in the format that `mark` in `norm.yaml` defines, for example `test("a closed order refuses an item [ORD-1]", …)`.
 2. If a rule, a term or a lifecycle changed, update the norm in the same change.
-3. Run `norm check`. If it reports banned words on lines that you did not change, run `norm check -since main`.
+3. Run `norm check -since main`. It counts banned words only on the lines that you changed. It also prints the rules that the tests of the changed files name: read each rule and make sure that your change keeps it.
 4. Correct each reported problem.
 
 `norm check` finds the ID in a test. It does not run the test and does not know what the test proves.

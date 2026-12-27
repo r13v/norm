@@ -83,6 +83,8 @@ An ID is two or more capital letters, a dash and a number: `ORD-1`, `ORD-1.2`. T
 - a link or a rule that refers to an unknown term;
 - a symbol of `code` that does not exist.
 
+`check -since main` also prints the rules of the changed files. These are the rules that the own test of a changed file names: the test beside it with the same name. They are not problems, and the exit code does not change.
+
 ## Topics
 
 When `norm.yaml` is long, move the terms and rules of each part of the project to a file of its own. Keep the settings in `norm.yaml`. Example of `norm/billing.yaml` with `include: ["norm/*.yaml"]`:

@@ -993,3 +993,26 @@ func TestAPathOfMethodsHasTheTestsOfTheirType(t *testing.T) {
 		t.Fatalf("got %v", users)
 	}
 }
+
+func TestCheckSincePrintsTheRulesOfTheChangedFiles(t *testing.T) {
+	root := project(t, good, goodDoc, goodTest, goodCode)
+	gitIn(t, root, "init", "-q", "-b", "main")
+	gitIn(t, root, "add", ".")
+	gitIn(t, root, "commit", "-qm", "old")
+	if out, err := runIn(root, "check", "-since", "main"); err != nil || out != "ok: 2 terms, 1 rules, 0 untested\n" {
+		t.Fatalf("no file changed: err %v, out:\n%s", err, out)
+	}
+
+	write(t, root, "docs/b.md", "A note.\n")
+	write(t, root, "pkg/a.go", "package pkg\n")
+	out, err := runIn(root, "check", "-since", "main")
+	want := "The changed files have tests of these rules. Does the change keep each rule?\n" +
+		"- ORD-1. While sales are frozen, no order is active. (never Order: freeze is on and status is active)\n" +
+		"ok: 2 terms, 1 rules, 0 untested\n"
+	if err != nil || out != want {
+		t.Fatalf("a file beside the test of ORD-1 changed: err %v, out:\n%s", err, out)
+	}
+	if out, err := runIn(root, "check"); err != nil || out != "ok: 2 terms, 1 rules, 0 untested\n" {
+		t.Fatalf("without -since: err %v, out:\n%s", err, out)
+	}
+}

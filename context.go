@@ -199,6 +199,29 @@ func PathContext(norm Norm, project fs.FS, place string) (string, error) {
 	return b.String(), nil
 }
 
+// ChangedRules renders the rules of the own tests of the changed files, for the end of a change:
+// the text reaches its author without a question. It gives nothing when there are none.
+func ChangedRules(norm Norm, project fs.FS, files []string) (string, error) {
+	named, _, _, err := readTests(norm, newRuleIDs(norm), project)
+	if err != nil {
+		return "", err
+	}
+
+	var ids []string
+	for _, id := range sortedIDs(norm.Rules) {
+		if slices.ContainsFunc(named[id], func(p testPlace) bool {
+			return slices.ContainsFunc(files, func(file string) bool { return file != "" && ownTest(p.File, file) })
+		}) {
+			ids = append(ids, id)
+		}
+	}
+	if len(ids) == 0 {
+		return "", nil
+	}
+
+	return "The changed files have tests of these rules. Does the change keep each rule?\n" + ruleList(norm, ids), nil
+}
+
 var testMark = regexp.MustCompile(`^test_|[._]test$|\.spec$`)
 
 // ownTest says whether a test lies in the place or stands beside it with its name, as close.test.ts beside close.ts.
