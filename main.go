@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -27,7 +28,8 @@ Before a change:
 
 After a change:
   norm check                       Compare the norm with the documents, the tests and the code
-  norm check -since main           The same, but banned words count only on the lines changed since main
+  norm check -since main           The same, but banned words count only on the lines changed since main.
+                                   It also prints the rules that the tests of the changed files name
 
 More:
   norm transitions TERM            The lifecycle of a term as JSON, for a test that replays it
@@ -115,6 +117,14 @@ func check(root, path, since string, out io.Writer) error {
 	projectProblems, err := CheckProject(norm, os.DirFS(root), changed)
 	if err != nil {
 		return err
+	}
+
+	if changed != nil {
+		rules, err := ChangedRules(norm, os.DirFS(root), slices.Collect(maps.Keys(changed)))
+		if err != nil {
+			return err
+		}
+		fmt.Fprint(out, rules)
 	}
 
 	problems := append(CheckModel(norm), projectProblems...)
