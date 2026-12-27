@@ -156,7 +156,7 @@ func Load(root, path string) (Norm, error) {
 	for term := range norm.Terms {
 		// The name of the main file is fixed, so there the term wins.
 		if topic, taken := topics[strings.ToLower(term)]; taken && topic.file != path {
-			return Norm{}, fmt.Errorf("%s: the topic has the name of the term %q, rename the file", topic.file, term)
+			return Norm{}, fmt.Errorf("%s: the topic has the name of the term %q: rename the file, for example to the plural, or rename the term", topic.file, term)
 		}
 	}
 

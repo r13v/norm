@@ -98,8 +98,10 @@ func Draft(norm Norm, project fs.FS, dir string) (string, error) {
 			fmt.Fprintf(&rules, "  # %s\n", file)
 		}
 		starts := map[string][]int{}
+		ends := map[string][]string{}
 		for _, t := range titles {
 			starts[t.start()] = append(starts[t.start()], t.line)
+			ends[t.start()] = append(ends[t.start()], strings.Join(strings.Fields(t.text)[min(startWords, len(strings.Fields(t.text))):], " "))
 		}
 		for _, t := range titles {
 			lines := starts[t.start()]
@@ -111,6 +113,7 @@ func Draft(norm Norm, project fs.FS, dir string) (string, error) {
 				number++
 				fmt.Fprintf(&rules, "  %s-%d: %q # %d tests, lines %d to %d\n", prefix, number,
 					t.full(strings.SplitN(t.start(), "\n", 2)[1]+" …"), len(lines), lines[0], lines[len(lines)-1])
+				fmt.Fprintf(&rules, "  #   … %s\n", strings.Join(ends[t.start()], "; "))
 			}
 		}
 	}
@@ -143,7 +146,7 @@ func Draft(norm Norm, project fs.FS, dir string) (string, error) {
 	if len(norm.Rules)+len(norm.Terms) > 0 {
 		out.WriteString("# It leaves out the tests that name a rule of the norm, and the code of its terms.\n")
 	}
-	out.WriteString("# Keep what is true, write each `is`, and put the ID of each rule that you keep into the name of its test.\n")
+	out.WriteString("# Write each `is`. Join the lines that state one rule, write the rule in the words of the product, and give it\n# your own number. Then put its ID into the names of its tests. A test that states no rule needs no ID.\n")
 	out.WriteString("is: \"\"\n")
 	if len(refs) > 0 {
 		out.WriteString("terms:\n")

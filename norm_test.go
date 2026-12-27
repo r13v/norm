@@ -1037,7 +1037,8 @@ func TestDraftProposesARuleForEachTestAndATermThatATestAndOtherCodeUse(t *testin
 		t.Fatal(err)
 	}
 	want := `# A draft from the tests under src/orderLine. Nothing in it is checked.
-# Keep what is true, write each ` + "`is`" + `, and put the ID of each rule that you keep into the name of its test.
+# Write each ` + "`is`" + `. Join the lines that state one rule, write the rule in the words of the product, and give it
+# your own number. Then put its ID into the names of its tests. A test that states no rule needs no ID.
 is: ""
 terms:
   Order Line:
@@ -1047,6 +1048,7 @@ rules:
   # src/orderLine/line.test.ts
   OL-1: "OrderLine: keeps its price" # line 3
   OL-2: "OrderLine: should return correct …" # 3 tests, lines 4 to 6
+  #   … price; count; tax and more
   OL-3: "OrderLine: should return correct" # line 7
   OL-4: "OrderLine: refuses a count of zero" # line 8
   OL-5: "stands alone" # line 11
