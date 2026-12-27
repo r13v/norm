@@ -7,6 +7,7 @@
 import { $, YAML } from "bun"
 import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
+import { driftTasks } from "./drift-tasks.ts"
 import { ARMS, apply, checkout, fixture, LAB, SOURCE, WORK } from "./lab.ts"
 import { tasks } from "./tasks.ts"
 
@@ -77,41 +78,55 @@ const topics = readdirSync(join(NORM, "norm")).map((file): [string, Topic] => [
 ])
 const ids = topics.flatMap(([, topic]) => Object.keys(topic.rules))
 rmSync(join(WORK, "fixtures"), { recursive: true, force: true })
-for (const task of tasks)
-	for (const arm of ARMS) {
-		const dir = fixture(task.id, arm)
-		checkout(dir)
-		apply(dir, task, [...(task.scrub ?? []), ...task.stub])
-		// The checks of this task, three tests that fail under Bun, and the tests that restate the rules in other words.
-		for (const path of new Bun.Glob("src/**/*.{oracle.tsx,bench.ts}").scanSync(dir)) rmSync(join(dir, path))
-		for (const path of [...task.tests, "src/array-reconcile.test.tsx", "src/feature-composition.test.tsx"])
-			rmSync(join(dir, path), { force: true })
-		writeFileSync(join(dir, "README.md"), readme)
-		writeFileSync(join(dir, "AGENTS.md"), agents + told[arm])
-		writeFileSync(join(dir, "CLAUDE.md"), "@AGENTS.md\n")
-		writeFileSync(join(dir, ".gitignore"), "node_modules/\n")
-		writeFileSync(join(dir, "package.json"), `${JSON.stringify({ name: "form-please", type: "module", sideEffects: ["**/*.css"], scripts: { test: "vitest run", typecheck: "tsc -p tsconfig.json" } }, null, "\t")}\n`)
-		if (arm !== "none")
-			for (const [prefix, file] of Object.entries(homes)) {
-				const named = ids.filter((id) => id.startsWith(`${prefix}-`))
-				const module = file.replace(/.*\//, "./").replace(".ts", ".js")
-				writeFileSync(
-					join(dir, file.replace(".ts", ".rules.test.ts")),
-					`import { test } from "vitest"\nimport "${module}"\n\n${named.map((id) => `test.todo("[${id}]")\n`).join("")}`,
-				)
-			}
-		if (arm === "md") {
-			mkdirSync(join(dir, "docs/rules"), { recursive: true })
-			for (const [name, topic] of topics) writeFileSync(join(dir, "docs/rules", `${name}.md`), markdown(name, topic))
+async function build(id: string, arm: (typeof ARMS)[number], options: { cut?: (dir: string) => void; remove: string[]; told?: string; shows?: { file: string; rules: string[] } }) {
+	const dir = fixture(id, arm)
+	checkout(dir)
+	options.cut?.(dir)
+	// Three tests that fail under Bun, and the tests that restate the rules in other words.
+	for (const path of new Bun.Glob("src/**/*.{oracle.tsx,bench.ts}").scanSync(dir)) rmSync(join(dir, path))
+	for (const path of [...options.remove, "src/array-reconcile.test.tsx", "src/feature-composition.test.tsx"])
+		rmSync(join(dir, path), { force: true })
+	writeFileSync(join(dir, "README.md"), readme)
+	writeFileSync(join(dir, "AGENTS.md"), agents + told[arm] + (options.told ?? ""))
+	writeFileSync(join(dir, "CLAUDE.md"), "@AGENTS.md\n")
+	writeFileSync(join(dir, ".gitignore"), "node_modules/\n")
+	writeFileSync(join(dir, "package.json"), `${JSON.stringify({ name: "form-please", type: "module", sideEffects: ["**/*.css"], scripts: { test: "vitest run", typecheck: "tsc -p tsconfig.json" } }, null, "\t")}\n`)
+	if (arm !== "none")
+		for (const [prefix, file] of Object.entries(homes)) {
+			const named = ids.filter((id) => id.startsWith(`${prefix}-`))
+			const module = file.replace(/.*\//, "./").replace(".ts", ".js")
+			writeFileSync(
+				join(dir, file.replace(".ts", ".rules.test.ts")),
+				`import { test } from "vitest"\nimport "${module}"\n\n${named.map((id) => `test.todo("[${id}]")\n`).join("")}`,
+			)
 		}
-		if (arm === "norm") {
-			cpSync(NORM, dir, { recursive: true })
-			await $`${norm} check`.cwd(dir).quiet().catch((e) => {
-				throw new Error(`${task.id}: ${e.stdout}${e.stderr}`)
-			})
-			const shown = await $`${norm} context ${task.file}`.cwd(dir).text()
-			for (const id of task.rules) if (!shown.includes(`- ${id}. `)) throw new Error(`${task.id}: context does not show ${id}`)
-		}
-		await $`git init -q -b main && git add -A && git -c user.name=dev -c user.email=dev@example.com -c core.hooksPath=/dev/null commit -qm "State of main"`.cwd(dir)
+	if (arm === "md") {
+		mkdirSync(join(dir, "docs/rules"), { recursive: true })
+		for (const [name, topic] of topics) writeFileSync(join(dir, "docs/rules", `${name}.md`), markdown(name, topic))
 	}
-console.log(`${tasks.length} tasks, ${ARMS.length} arms, ${ids.length} rules`)
+	if (arm === "norm") {
+		cpSync(NORM, dir, { recursive: true })
+		await $`${norm} check`.cwd(dir).quiet().catch((e) => {
+			throw new Error(`${id}: ${e.stdout}${e.stderr}`)
+		})
+		if (options.shows) {
+			const shown = await $`${norm} context ${options.shows.file}`.cwd(dir).text()
+			for (const rule of options.shows.rules) if (!shown.includes(`- ${rule}. `)) throw new Error(`${id}: context does not show ${rule}`)
+		}
+	}
+	await $`git init -q -b main && git add -A && git -c user.name=dev -c user.email=dev@example.com -c core.hooksPath=/dev/null commit -qm "State of main"`.cwd(dir)
+}
+
+for (const task of tasks)
+	for (const arm of ARMS)
+		await build(task.id, arm, {
+			cut: (dir) => apply(dir, task, [...(task.scrub ?? []), ...task.stub]),
+			// The checks of this task.
+			remove: task.tests,
+			shows: task,
+		})
+// The skill of norm tells an agent to update the norm. Markdown gets the same instruction, so only the check differs.
+for (const task of driftTasks)
+	for (const arm of ["md", "norm"] as const)
+		await build(task.id, arm, { remove: [], told: arm === "md" ? "If a rule or a term changes, update its file in the same change.\n" : "" })
+console.log(`${tasks.length} + ${driftTasks.length} tasks, ${ARMS.length} arms, ${ids.length} rules`)
