@@ -20,6 +20,7 @@ You need Go, [mise](https://mise.jdx.dev) and Claude Code with a login. A run of
     bun calibrate.ts                                # proves the checks, after each change of a task
     ./run.sh eval --filter-providers none -j 4      # screening: does an agent break the rule at all?
     ./run.sh eval --repeat 3 -j 4
+    ./run.sh eval -c drift.config.ts -j 4           # do the rules stay true when the code changes?
     ./run.sh view
 
 `EVAL_MODEL` and `EVAL_EFFORT` choose another model and effort.
@@ -40,9 +41,24 @@ Comparison, 2026-12-27, the same agent, one run of each of the 9 tasks in the ar
 - This set shows no advantage of `norm` over Markdown. Both arms are at the maximum, so it cannot show one.
 - The one failure is a fault of the check. The agent measured time with `performance.now()`, and the hidden test moves only `Date.now()`. With a test that moves both clocks, the same code passes. The request now names the clock; the task has not run again.
 
+### Do the rules stay true?
+
+`drift.config.ts` asks for 7 changes of the complete code that make a rule or a term false. The request does not mention the rules. `fresh` says that the old text is gone, `works` that types and tests pass. In both arms the agent has the instruction to update the rules: in `AGENTS.md` for `md`, in `norm skill` for `norm`.
+
+2026-12-27, the same agent, one run of each task:
+
+| Arm | Old text gone | Types and tests pass | List price a run |
+|---|---|---|---|
+| `md` | 7 of 7 | 7 of 7 | $0.51 |
+| `norm` | 7 of 7 | 7 of 7 | $0.53 |
+
+- This set shows no advantage of `norm` either. The agent updated the rules by itself, and `norm check` had nothing to report.
+- When only the code changes, `norm check` fails for 2 of the 7 tasks, the rename and the move. For the 5 changes of behaviour it cannot: it does not compare the meaning of a rule with the code.
+
 ## Files
 
 - `tasks.ts`: what is cut out, the request, and `naive`, the function without the rule. `calibrate.ts` runs the checks on the real code, on the cut code and on `naive`, and writes `checks.json`.
+- `drift-tasks.ts`, `drift-check.ts`, `drift.config.ts`: the changes that make a rule false, and their checks.
 - `norm/`: the norm of form-please. `build.ts` makes the Markdown of the arm `md` from it.
 - `promptfooconfig.ts`: the agent. It runs in a sandbox without network and without your home folder.
 
