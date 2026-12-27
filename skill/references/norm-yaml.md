@@ -159,7 +159,7 @@ If there is no such test, write the reason in `untested` of the lifecycle.
 - Norm does not report a state that no event can leave.
 - In code, `check` searches for banned words in the names outside functions and in the comments of these names. It does not search local names, comments inside functions and string literals.
 - In documents, `check` does not search code blocks, code spans and URLs for banned words.
-- `norm context FILE` finds the rules through the tests that import the file. If the file is a test, it also finds the rules that the file names. Without `code`, it does not follow imports.
+- `norm context FILE` finds the rules through the tests. First come the rules of the own test of the file: the test beside it with the same name, such as `close.test.ts` for `close.ts`. Then come the rules of the other tests that import the file. If they are too long, the output gives only their IDs. Without `code`, it does not follow imports.
 - `norm context TERM` finds the users of a symbol by imports and names, not by types. A local variable with the same name also counts. It does not print the users of a member.
 - Norm does not follow the names of an `await import(…)`, a default export of an expression such as `memo(View)`, and the `references` of a `tsconfig.json`.
 - If the grammar of the parser does not know a new syntax, Norm skips that code and the definitions in it.

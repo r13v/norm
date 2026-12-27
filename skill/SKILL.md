@@ -9,11 +9,11 @@ The norm is `norm.yaml` and the files that it includes. It contains the terms, r
 
 ## Before a change
 
-1. For each file that you will change, run `norm context <file>`. It prints the terms whose code is in the file, and the rules that the tests of the file name. A folder also works.
+1. For each file that you will change, run `norm context <file>`. It prints the terms whose code is in the file, and the rules that the tests of the file name. A folder also works. If the output gives only the ID of a rule that can apply, do step 5.
 2. Run `norm context`. It prints the topics and their terms.
 3. For each topic or term of the task, run `norm context <name>`, for example `norm context orders` or `norm context "Order line"`. A new file has no tests, so step 1 finds no rules for it.
 4. To find a rule about something else, run `norm context <word>`, for example `norm context refund`. If the word is not a name, the output gives the terms and rules that contain it. A synonym is not found: try the words of the project.
-5. If a rule ends in `…`, run `norm context <ID>`. It prints the full rule, its terms and the tests that name it.
+5. If a rule ends in `…` or you see only its ID, run `norm context <ID>`. It prints the full rule, its terms and the tests that name it.
 
 One command can have several names: `norm context ORD-1 ORD-2 "Order line"`.
 
