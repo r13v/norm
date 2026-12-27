@@ -22,6 +22,7 @@ Before a change:
   norm context orders              One topic: its definitions and rules
   norm context "Order line"        One term: definition, links, lifecycle, rules, code and who uses it
   norm context ORD-1               One rule, its terms and the tests that name it
+  norm context ORD-1 ORD-2 Order   Several names at once
 
 After a change:
   norm check                       Compare the norm with the documents, the tests and the code
@@ -86,8 +87,8 @@ func run(args []string, out io.Writer) error {
 		text, err := Skill(flags.Arg(0))
 		fmt.Fprint(out, text)
 		return err
-	case args[0] == "context" && flags.NArg() <= 1:
-		return printContext(*root, *path, flags.Arg(0), out)
+	case args[0] == "context":
+		return printContext(*root, *path, flags.Args(), out)
 	case args[0] == "transitions" && flags.NArg() == 1:
 		return printTransitions(*path, flags.Arg(0), out)
 	}
@@ -131,16 +132,36 @@ func check(root, path, since string, out io.Writer) error {
 	return nil
 }
 
-func printContext(root, path, name string, out io.Writer) error {
+// printContext prints the map, or each of the names. An unknown name does not hide the others.
+func printContext(root, path string, names []string, out io.Writer) error {
 	norm, err := Load(path)
 	if err != nil {
 		return err
 	}
-	if name == "" {
+	if len(names) == 0 {
 		fmt.Fprint(out, Map(norm))
 		return nil
 	}
-	project := os.DirFS(root)
+
+	var failed []error
+	printed := false
+	for _, name := range names {
+		var text strings.Builder
+		if err := printOne(norm, os.DirFS(root), name, &text); err != nil {
+			failed = append(failed, err)
+			continue
+		}
+		if printed {
+			fmt.Fprintln(out)
+		}
+		fmt.Fprint(out, text.String())
+		printed = true
+	}
+
+	return errors.Join(failed...)
+}
+
+func printOne(norm Norm, project fs.FS, name string, out io.Writer) error {
 	if id := strings.ToUpper(name); norm.Rules[id].Text != "" {
 		named, _, _, err := readTests(norm, newRuleIDs(norm), project)
 		if err != nil {

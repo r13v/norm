@@ -291,6 +291,19 @@ While sales are frozen, no order is active. (never Order: freeze is on and statu
 	}
 }
 
+func TestContextPrintsEachNameAndReportsTheUnknownOnes(t *testing.T) {
+	rule, _ := runNorm(t, good, goodDoc, goodTest, "context", "ORD-1")
+	term, _ := runNorm(t, good, goodDoc, goodTest, "context", "Item")
+	out, err := runNorm(t, good, goodDoc, goodTest, "context", "ORD-1", "Invoice", "Item", "Case")
+	if want := rule + "\n" + term; rule == "" || term == "" || out != want {
+		t.Errorf("want:\n%s\ngot:\n%s", want, out)
+	}
+	want := "unknown term \"Invoice\"\n\"Case\" is banned, use \"Order\""
+	if err == nil || err.Error() != want {
+		t.Errorf("want %s, got %v", want, err)
+	}
+}
+
 func TestContextFindsTheRulesThatNameTheTerm(t *testing.T) {
 	norm := strings.Replace(good, "  Item:\n", "  Order line: { is: One row. }\n  Item:\n", 1) + `
   ORD-2: { text: "An order line has one item, and one two three four five six seven eight nine ten." }

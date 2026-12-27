@@ -14,6 +14,8 @@ The norm is `norm.yaml` and the files that it includes. It contains the terms, r
 3. For each topic or term of the task, run `norm context <name>`, for example `norm context orders` or `norm context "Order line"`. A new file has no tests, so step 1 finds no rules for it.
 4. If a rule ends in `…`, run `norm context <ID>`. It prints the full rule, its terms and the tests that name it.
 
+One command can have several names: `norm context ORD-1 ORD-2 "Order line"`.
+
 Run each `norm context` command separately from commands that print other files. Your tool can cut a long output, and the cut part can contain a rule.
 
 If the output says "No term names its code, and no test of it names a rule", a rule can still apply. Read the topic.
