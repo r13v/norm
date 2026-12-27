@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io/fs"
 	"maps"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -31,7 +32,7 @@ func Map(norm Norm) string {
 // TopicContext renders one topic: the definitions of its terms and its rules in full.
 func TopicContext(norm Norm, topic Topic) string {
 	var b strings.Builder
-	fmt.Fprintf(&b, "# %s\n", topic.Name)
+	fmt.Fprintf(&b, "# %s\n\nDefined in: %s\n", topic.Name, topic.File)
 	if topic.Is != "" {
 		fmt.Fprintf(&b, "\n%s\n", strings.TrimSpace(topic.Is))
 	}
@@ -55,7 +56,7 @@ func Context(norm Norm, index *Index, name string) string {
 	neighbors := map[string]bool{}
 
 	var b strings.Builder
-	fmt.Fprintf(&b, "# %s\n\n%s\n", name, strings.TrimSpace(t.Is))
+	fmt.Fprintf(&b, "# %s\n\n%s\n\nDefined in: %s\n", name, strings.TrimSpace(t.Is), t.Place)
 	if len(t.Banned) > 0 {
 		fmt.Fprintf(&b, "\nNever call it: %s\n", strings.Join(t.Banned, ", "))
 	}
@@ -123,7 +124,7 @@ func RuleContext(norm Norm, named testNames, id string) string {
 	rule := norm.Rules[id]
 	terms := slices.Concat(rule.About, sortedKeys(rule.Never), termsIn(norm, rule.Text))
 	slices.Sort(terms)
-	text := fmt.Sprintf("# %s\n\n%s\n", id, ruleText(rule))
+	text := fmt.Sprintf("# %s\n\n%s\n\nDefined in: %s\n", id, ruleText(rule), rule.Place)
 	if len(terms) > 0 {
 		text += "\n## Terms\n\n" + definitions(norm, slices.Compact(terms))
 	}
@@ -185,18 +186,65 @@ func PathContext(norm Norm, project fs.FS, place string) (string, error) {
 	if len(rules) > 0 {
 		b.WriteString("\n## Rules that its tests name\n\n")
 	}
-	if len(rules) > shownRules {
+	b.WriteString(ruleList(norm, rules))
+
+	return b.String(), nil
+}
+
+// ruleList gives the rules in full, or the beginning of each when they are many.
+func ruleList(norm Norm, ids []string) string {
+	var b strings.Builder
+	if len(ids) > shownRules {
 		b.WriteString("The beginning of each; `norm context ID` gives the rule.\n\n")
 	}
-	for _, id := range rules {
+	for _, id := range ids {
 		text := ruleText(norm.Rules[id])
-		if len(rules) > shownRules {
+		if len(ids) > shownRules {
 			text = beginning(norm.Rules[id].Text)
 		}
 		fmt.Fprintf(&b, "- %s. %s\n", id, text)
 	}
 
-	return b.String(), nil
+	return b.String()
+}
+
+// Search renders the terms and rules that contain each word of a query, in the singular or the plural.
+// It gives nothing when there are none.
+func Search(norm Norm, query string) string {
+	var words []*regexp.Regexp
+	for _, word := range strings.Fields(query) {
+		// The pattern adds the plural itself.
+		words = append(words, wordPattern(strings.TrimSuffix(word, "s")))
+	}
+	contains := func(text string) bool {
+		return !slices.ContainsFunc(words, func(word *regexp.Regexp) bool { return len(findWord(word, text)) == 0 })
+	}
+
+	var terms, rules []string
+	for _, name := range sortedKeys(norm.Terms) {
+		t := norm.Terms[name]
+		if contains(strings.Join(append([]string{name, t.Is}, t.Avoid...), "\n")) {
+			terms = append(terms, name)
+		}
+	}
+	for _, id := range sortedIDs(norm.Rules) {
+		if contains(ruleText(norm.Rules[id])) {
+			rules = append(rules, id)
+		}
+	}
+	if len(words) == 0 || len(terms)+len(rules) == 0 {
+		return ""
+	}
+
+	text := fmt.Sprintf("# Search: %s\n\nNo topic, term, rule or file has this name. These contain it.\n", query)
+	if len(terms) > 0 {
+		text += "\n## Terms\n\n" + definitions(norm, terms)
+	}
+	if len(rules) > 0 {
+		text += "\n## Rules\n\n" + ruleList(norm, rules)
+	}
+
+	return text
 }
 
 // sortedIDs puts ORD-2 before ORD-10.

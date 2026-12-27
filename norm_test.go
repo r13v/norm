@@ -237,6 +237,8 @@ func TestContextGivesTheTermAndItsSurroundings(t *testing.T) {
 
 What a customer buys.
 
+Defined in: norm.yaml:9
+
 Never call it: case, покупка
 
 Wrong for it, right for something else: basket
@@ -276,6 +278,8 @@ func TestContextGivesARuleAndItsTerms(t *testing.T) {
 	want := `# ORD-1
 
 While sales are frozen, no order is active. (never Order: freeze is on and status is active)
+
+Defined in: norm.yaml:28
 
 ## Terms
 
@@ -318,7 +322,7 @@ func TestContextFindsTheRulesThatNameTheTerm(t *testing.T) {
 		}
 	}
 	out, err := runNorm(t, norm, goodDoc, goodTest, "context", "ORD-2")
-	if err != nil || !strings.HasSuffix(out, "ten.\n\n## Terms\n\n- Item: One product in it.\n- Order line: One row.\n") {
+	if err != nil || !strings.HasSuffix(out, "ten.\n\nDefined in: norm.yaml:34\n\n## Terms\n\n- Item: One product in it.\n- Order line: One row.\n") {
 		t.Fatalf("err %v, out:\n%s", err, out)
 	}
 }
@@ -326,14 +330,30 @@ func TestContextFindsTheRulesThatNameTheTerm(t *testing.T) {
 func TestContextNamesTheLikelyTermForAnotherWord(t *testing.T) {
 	for word, want := range map[string]string{
 		"Case":    `"Case" is banned, use "Order"`,
-		"orders":  `unknown term "orders", perhaps Order`,
 		"Odrer":   `unknown term "Odrer", perhaps Order`,
 		"ite":     `unknown term "ite", perhaps Item`,
-		"Basket":  `unknown term "Basket", perhaps Order`,
 		"Invoice": `unknown term "Invoice"`,
 	} {
 		if _, err := runNorm(t, good, goodDoc, "", "context", word); err == nil || err.Error() != want {
 			t.Errorf("want %s, got %v", want, err)
+		}
+	}
+}
+
+func TestContextSearchesAnotherWord(t *testing.T) {
+	norm := good + "  ORD-2: A paid order ships.\n  ORD-3: Links to a parcel stay.\n"
+	const head = "\n\nNo topic, term, rule or file has this name. These contain it.\n"
+	const order, two = "- Order: What a customer buys.\n", "- ORD-2. A paid order ships.\n"
+	const one = "- ORD-1. While sales are frozen, no order is active. (never Order: freeze is on and status is active)\n"
+	for query, want := range map[string]string{
+		"orders":       "\n## Terms\n\n" + order + "\n## Rules\n\n" + one + two,
+		"Basket":       "\n## Terms\n\n" + order,
+		"link":         "\n## Rules\n\n- ORD-3. Links to a parcel stay.\n",
+		"ships orders": "\n## Rules\n\n" + two,
+	} {
+		out, err := runNorm(t, norm, goodDoc, goodTest, "context", query)
+		if want = "# Search: " + query + head + want; err != nil || out != want {
+			t.Errorf("err %v, want:\n%s\ngot:\n%s", err, want, out)
 		}
 	}
 }
@@ -538,6 +558,10 @@ func TestTheNormCanIncludeTopics(t *testing.T) {
 		t.Fatalf("err %v, out:\n%s", err, out)
 	}
 
+	if out, err := runIn(root, "context", "ORD-1"); err != nil || !strings.Contains(out, "\nDefined in: parts/sales.yaml:3\n") {
+		t.Errorf("err %v, out:\n%s", err, out)
+	}
+
 	for name, want := range map[string]string{
 		"": "`norm context NAME` gives a topic, a term, a rule, or a file or folder of the project.\n" + `
 ## norm
@@ -558,8 +582,8 @@ From the cart to the payment.
 
 Rules: 1
 `,
-		"Carts": "# carts\n\nBefore the order.\n\n## Terms\n\n- Cart: A basket.\n",
-		"sales": "# sales\n\nFrom the cart to the payment.\n\n## Must hold\n\n" +
+		"Carts": "# carts\n\nDefined in: parts/carts.yaml\n\nBefore the order.\n\n## Terms\n\n- Cart: A basket.\n",
+		"sales": "# sales\n\nDefined in: parts/sales.yaml\n\nFrom the cart to the payment.\n\n## Must hold\n\n" +
 			"- ORD-1. While sales are frozen, no order is active. (never Order: freeze is on and status is active)\n",
 	} {
 		args := []string{"context"}
@@ -660,7 +684,7 @@ func TestATooLargeLifecycleIsAProblem(t *testing.T) {
 func TestARuleCanBeOnlyItsText(t *testing.T) {
 	norm := good + "  ORD-2: Orders close.\n"
 	out, err := runNorm(t, norm, goodDoc, goodTest, "context", "ORD-2")
-	if err != nil || out != "# ORD-2\n\nOrders close.\n\n## Terms\n\n- Order: What a customer buys.\n" {
+	if err != nil || out != "# ORD-2\n\nOrders close.\n\nDefined in: norm.yaml:32\n\n## Terms\n\n- Order: What a customer buys.\n" {
 		t.Fatalf("err %v, out:\n%s", err, out)
 	}
 }

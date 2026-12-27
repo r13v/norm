@@ -3,12 +3,15 @@ package main
 import (
 	"errors"
 	"fmt"
+	"iter"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
 
 	"github.com/goccy/go-yaml"
+	"github.com/goccy/go-yaml/ast"
+	"github.com/goccy/go-yaml/parser"
 )
 
 // Norm is the whole model of one project: what exists and what must hold.
@@ -34,6 +37,8 @@ type Topic struct {
 	Is    string          `yaml:"is"`
 	Terms map[string]Term `yaml:"terms"`
 	Rules map[string]Rule `yaml:"rules"`
+	// File is the path from the project root.
+	File string `yaml:"-"`
 }
 
 // Suite is a set of test files that name rules in the same way.
@@ -64,6 +69,8 @@ type Term struct {
 	Links map[string]Link `yaml:"links"`
 	// Lifecycle is nil when the term has no states worth checking.
 	Lifecycle *Lifecycle `yaml:"lifecycle"`
+	// Place is the file and line of the entry, from the project root.
+	Place string `yaml:"-"`
 }
 
 type Link struct {
@@ -80,6 +87,8 @@ type Rule struct {
 	Never map[string]Condition `yaml:"never"`
 	// Untested is the reason why no test names this rule.
 	Untested string `yaml:"untested"`
+	// Place is the file and line of the entry, from the project root.
+	Place string `yaml:"-"`
 }
 
 // UnmarshalYAML also reads a rule that is only its text.
@@ -93,10 +102,15 @@ func (r *Rule) UnmarshalYAML(unmarshal func(any) error) error {
 }
 
 // Load reads a norm file and the files that it includes. An unknown, repeated or blank key is an
-// error, so a slip cannot hide a rule.
-func Load(path string) (Norm, error) {
+// error, so a slip cannot hide a rule. The places in the norm are relative to root.
+func Load(root, path string) (Norm, error) {
 	var norm Norm
 	if err := decode(path, &norm); err != nil {
+		return Norm{}, err
+	}
+
+	file, err := locate(root, path, norm.Terms, norm.Rules)
+	if err != nil {
 		return Norm{}, err
 	}
 
@@ -110,7 +124,7 @@ func Load(path string) (Norm, error) {
 		return Norm{}, err
 	}
 	if len(norm.Terms)+len(norm.Rules) > 0 {
-		norm.Topics = append(norm.Topics, Topic{Name: topicName(path), Terms: norm.Terms, Rules: norm.Rules})
+		norm.Topics = append(norm.Topics, Topic{Name: topicName(path), Terms: norm.Terms, Rules: norm.Rules, File: file})
 		topics[strings.ToLower(topicName(path))] = entry[Topic]{file: path}
 	}
 	for _, file := range files {
@@ -121,6 +135,9 @@ func Load(path string) (Norm, error) {
 		}
 		if topic.Is == "" {
 			return Norm{}, fmt.Errorf("%s: no `is`: say what the topic is", file)
+		}
+		if topic.File, err = locate(root, file, topic.Terms, topic.Rules); err != nil {
+			return Norm{}, err
 		}
 		if err := errors.Join(
 			topics.add(file, map[string]Topic{strings.ToLower(topic.Name): topic}),
@@ -166,6 +183,60 @@ func decode(path string, into any) error {
 	return nil
 }
 
+// locate sets the places of the terms and rules of one file, and gives its path from root.
+func locate(root, path string, terms map[string]Term, rules map[string]Rule) (string, error) {
+	absolute, err := filepath.Abs(root)
+	if err != nil {
+		return "", err
+	}
+	file, err := filepath.Abs(path)
+	if err != nil {
+		return "", err
+	}
+	if file, err = filepath.Rel(absolute, file); err != nil {
+		return "", err
+	}
+	file = filepath.ToSlash(file)
+
+	tree, err := parser.ParseFile(path, 0)
+	if err != nil {
+		return "", err
+	}
+	for _, doc := range tree.Docs {
+		for section, entries := range children(doc.Body) {
+			for key := range children(entries) {
+				place := fmt.Sprintf("%s:%d", file, key.GetToken().Position.Line)
+				name := key.GetToken().Value
+				if term, ok := terms[name]; ok && section.GetToken().Value == "terms" {
+					term.Place = place
+					terms[name] = term
+				}
+				if rule, ok := rules[name]; ok && section.GetToken().Value == "rules" {
+					rule.Place = place
+					rules[name] = rule
+				}
+			}
+		}
+	}
+
+	return file, nil
+}
+
+// children gives the keys and values of a mapping, and nothing for another node.
+func children(node ast.Node) iter.Seq2[ast.MapKeyNode, ast.Node] {
+	return func(yield func(ast.MapKeyNode, ast.Node) bool) {
+		mapping, ok := node.(ast.MapNode)
+		if !ok {
+			return
+		}
+		for entries := mapping.MapRange(); entries.Next(); {
+			if !yield(entries.Key(), entries.Value()) {
+				return
+			}
+		}
+	}
+}
+
 func topicName(path string) string {
 	return strings.TrimSuffix(filepath.Base(path), filepath.Ext(path))
 }
@@ -208,6 +279,9 @@ func (m merged[V]) values() map[string]V {
 	return values
 }
 
+// errBanned is about a word that a term bans.
+var errBanned = errors.New("is banned")
+
 // Find looks a term up without regard to case. The error for another word names the likely terms.
 func (norm Norm) Find(name string) (string, error) {
 	var likely []string
@@ -225,7 +299,7 @@ func (norm Norm) Find(name string) (string, error) {
 
 		for _, word := range t.Banned {
 			if strings.EqualFold(word, name) {
-				return "", fmt.Errorf("%q is banned, use %q", name, term)
+				return "", fmt.Errorf("%q %w, use %q", name, errBanned, term)
 			}
 		}
 	}
