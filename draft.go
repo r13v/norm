@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"fmt"
 	"io/fs"
 	"os"
@@ -40,10 +41,11 @@ const sameStart, startWords = 3, 3
 // Draft proposes a topic from the tests under a folder: a rule for each test, and a term for each
 // definition of the folder that a test and other code use. Tests of one group that start with the
 // same words become one rule. It leaves out what the norm has: a test that names a rule, and a
-// definition that is the code of a term. It checks nothing, and a person writes what each term is.
+// definition that is the code of a term. At the end it lists the functions and methods of the folder
+// that no test calls. It checks nothing, and a person writes what each term is.
 func Draft(norm Norm, project fs.FS, dir string) (string, error) {
 	dir = path.Clean(dir)
-	var code, tests, all []string
+	var code, tests, all, allTests []string
 	err := fs.WalkDir(project, ".", func(file string, entry fs.DirEntry, err error) error {
 		if err != nil {
 			return err
@@ -57,6 +59,7 @@ func Draft(norm Norm, project fs.FS, dir string) (string, error) {
 			if within(file, dir) {
 				tests = append(tests, file)
 			}
+			allTests = append(allTests, file)
 		default:
 			if within(file, dir) {
 				code = append(code, file)
@@ -129,15 +132,23 @@ func Draft(norm Norm, project fs.FS, dir string) (string, error) {
 		}
 	}
 
-	// Only the code of the project is in the index, so a definition that only tests use has no users.
-	index, err := indexOfFiles(project, all, nil)
+	index, err := indexOfFiles(project, all, allTests)
 	if err != nil {
 		return "", err
 	}
 	refs := map[string][]string{}
 	for _, file := range code {
+		// A function is no thing of the product, whatever its name looks like.
+		functions, err := readCallables(project, file)
+		if err != nil {
+			return "", err
+		}
 		for _, s := range index.files[file].symbols {
-			if s.Name == s.Own && tested[s.Own] && typeName(s.Own) && len(index.UsedIn(file, s.Own)) > 0 {
+			if slices.ContainsFunc(functions, func(c callable) bool { return c.owner == "" && c.name == s.Name }) {
+				continue
+			}
+			// A definition that only tests use is no term.
+			if s.Name == s.Own && tested[s.Own] && typeName(s.Own) && len(usersOf(index, file, s.Own, false)) > 0 {
 				ref := file + "#" + s.Name
 				if have[ref] {
 					continue
@@ -149,8 +160,12 @@ func Draft(norm Norm, project fs.FS, dir string) (string, error) {
 		}
 	}
 
+	uncalled, err := uncalled(project, index, code, tests)
+	if err != nil {
+		return "", err
+	}
 	if number == first && len(refs) == 0 {
-		return fmt.Sprintf("Each test under %s names a rule, and the norm has each definition that they use.\n", dir), nil
+		return fmt.Sprintf("Each test under %s names a rule, and the norm has each definition that they use.\n", dir) + uncalled, nil
 	}
 	var out strings.Builder
 	fmt.Fprintf(&out, "# A draft from the tests under %s. Nothing in it is checked.\n", dir)
@@ -172,7 +187,7 @@ func Draft(norm Norm, project fs.FS, dir string) (string, error) {
 		out.WriteString("rules:\n" + rules.String())
 	}
 
-	return out.String(), nil
+	return out.String() + uncalled, nil
 }
 
 // start is the group and the first words of the name, or nothing for a name that has no more words.
@@ -338,4 +353,160 @@ func Tag(norm Norm, root, id string, places []string) (int, error) {
 	}
 
 	return changed, nil
+}
+
+// usersOf gives the files that use a top-level name of a file: the tests, or the other code.
+func usersOf(index *Index, file, name string, tests bool) []string {
+	var users []string
+	for user := range index.UsedIn(file, name) {
+		if testFile.MatchString(path.Base(user)) == tests {
+			users = append(users, user)
+		}
+	}
+	slices.Sort(users)
+
+	return users
+}
+
+// callable is a function that other files can call, or such a method of a type.
+type callable struct {
+	owner, name string
+	line        int
+}
+
+// uncalled lists the functions and methods that other code uses and no test calls: a function that no
+// test uses, and a method whose name is in no test of the folder and in no test that uses its type.
+func uncalled(project fs.FS, index *Index, code, tests []string) (string, error) {
+	texts := map[string]string{}
+	names := func(file, name string) (bool, error) {
+		if _, ok := texts[file]; !ok {
+			data, err := fs.ReadFile(project, file)
+			if err != nil {
+				return false, err
+			}
+			texts[file] = string(data)
+		}
+
+		return strings.Contains(texts[file], name) && len(findWord(wordPattern(name), texts[file])) > 0, nil
+	}
+	// users keeps the tests and the other code that use a top-level name of a file.
+	type users struct{ tests, code []string }
+	known := map[place]users{}
+	usersOf := func(file, name string) users {
+		if _, ok := known[place{file, name}]; !ok {
+			known[place{file, name}] = users{usersOf(index, file, name, true), usersOf(index, file, name, false)}
+		}
+
+		return known[place{file, name}]
+	}
+
+	var out strings.Builder
+	for _, file := range code {
+		found, err := readCallables(project, file)
+		if err != nil {
+			return "", err
+		}
+	next:
+		for _, c := range found {
+			// Only what other code uses counts: the rest is a part of the tests, or of this file alone.
+			if len(usersOf(file, cmp.Or(c.owner, c.name)).code) == 0 {
+				continue
+			}
+			if c.owner == "" {
+				if len(usersOf(file, c.name).tests) > 0 {
+					continue
+				}
+			} else {
+				for _, test := range slices.Concat(tests, usersOf(file, c.owner).tests) {
+					if ok, err := names(test, c.name); err != nil {
+						return "", err
+					} else if ok {
+						continue next
+					}
+				}
+			}
+			if out.Len() == 0 {
+				out.WriteString("# No test calls these. Another function that a test calls can still run them.\n")
+			}
+			fmt.Fprintf(&out, "#   %s:%d %s\n", file, c.line, strings.TrimPrefix(c.owner+"."+c.name, "."))
+		}
+	}
+
+	return out.String(), nil
+}
+
+func readCallables(project fs.FS, file string) ([]callable, error) {
+	text, err := fs.ReadFile(project, file)
+	if err != nil {
+		return nil, err
+	}
+	l := languages[path.Ext(file)]
+	r := &reader{source: &source{}, file: file, text: text, grammar: l.grammar(), language: l}
+	tree, err := sitter.NewParser(r.grammar).Parse(text)
+	if err != nil {
+		return nil, err
+	}
+	defer tree.Release()
+
+	var found []callable
+	r.callables(tree.RootNode(), "", &found)
+
+	return found, nil
+}
+
+// open is true for a name that other files can use by the rule of the language.
+func (r *reader) open(n *sitter.Node, name string) bool {
+	switch path.Ext(r.file) {
+	case ".go":
+		return unicode.IsUpper([]rune(name)[0])
+	case ".py":
+		return !strings.HasPrefix(name, "_")
+	}
+	for _, child := range n.Children() {
+		if r.kind(child) == "accessibility_modifier" && r.textOf(child) != "public" {
+			return false
+		}
+	}
+
+	return name != "constructor" && !strings.HasPrefix(name, "#")
+}
+
+func (r *reader) callables(n *sitter.Node, owner string, into *[]callable) {
+	for _, child := range n.Children() {
+		kind := r.kind(child)
+		if !child.IsNamed() || r.language.closed[kind] {
+			continue
+		}
+		name := r.field(child, "name")
+		inside := owner
+		switch kind {
+		case "function_declaration", "generator_function_declaration", "function_definition", "method_definition":
+			if words := r.textOf(name); r.open(child, words) && (owner != "" || kind != "method_definition") {
+				*into = append(*into, callable{owner, words, line(name.StartPoint())})
+			}
+			continue
+		case "method_declaration":
+			if words := r.textOf(name); r.open(child, words) {
+				*into = append(*into, callable{r.receiver(child), words, line(name.StartPoint())})
+			}
+			continue
+		case "variable_declarator", "public_field_definition":
+			value := r.field(child, "value")
+			if value == nil || (r.kind(value) != "arrow_function" && r.kind(value) != "function_expression") {
+				continue
+			}
+			if words := r.textOf(name); name != nil && r.kind(name) != "object_pattern" && r.open(child, words) && (owner != "") == (kind == "public_field_definition") {
+				*into = append(*into, callable{owner, words, line(name.StartPoint())})
+			}
+			continue
+		case "class_declaration", "abstract_class_declaration", "class_definition":
+			inside = r.textOf(name)
+		case "statement_block", "block":
+			// Only the body of a class is open: a function in a function is not.
+			if owner == "" {
+				continue
+			}
+		}
+		r.callables(child, inside, into)
+	}
 }
