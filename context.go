@@ -40,10 +40,7 @@ func TopicContext(norm Norm, topic Topic) string {
 		fmt.Fprintf(&b, "\n## Terms\n\n%s", definitions(norm, sortedKeys(topic.Terms)))
 	}
 	if len(topic.Rules) > 0 {
-		b.WriteString("\n## Must hold\n\n")
-		for _, id := range sortedIDs(topic.Rules) {
-			fmt.Fprintf(&b, "- %s. %s\n", id, ruleText(topic.Rules[id]))
-		}
+		fmt.Fprintf(&b, "\n## Must hold\n\n%s", ruleList(norm, sortedIDs(topic.Rules)))
 	}
 
 	return b.String()
@@ -100,8 +97,10 @@ func Context(norm Norm, index *Index, name string) string {
 	if about.Len() > 0 {
 		fmt.Fprintf(&b, "\n## Must hold\n\n%s", about.String())
 	}
-	if naming.Len() > 0 {
-		fmt.Fprintf(&b, "\n## Rules that name it\n\nThe beginning of each; `norm context ID` gives the rule.\n\n%s", naming.String())
+	if text := naming.String(); len(text) > shownText {
+		fmt.Fprintf(&b, "\n## Rules that name it\n\n%d, too many to list. Add a word: `norm context \"%s WORD\"`.\n", strings.Count(text, "\n"), name)
+	} else if text != "" {
+		fmt.Fprintf(&b, "\n## Rules that name it\n\n%s\n\n%s", beginnings, text)
 	}
 
 	if len(t.Code) > 0 {
@@ -138,8 +137,10 @@ func RuleContext(norm Norm, named testNames, id string) string {
 	return text
 }
 
-// shownRules bounds the rules that a path shows in full.
-const shownRules = 20
+// shownText bounds a list of rules, in bytes. The shell tool of an agent cuts an output of about 30000.
+const shownText = 12000
+
+const beginnings = "The beginning of each; `norm context ID` gives the rule."
 
 // PathContext renders what the norm says about a file or a folder: the terms whose code is there, and
 // the rules that its tests name. Its tests are those in it and those that import it.
@@ -191,21 +192,18 @@ func PathContext(norm Norm, project fs.FS, place string) (string, error) {
 	return b.String(), nil
 }
 
-// ruleList gives the rules in full, or the beginning of each when they are many.
+// ruleList gives the rules in full, or the beginning of each when the list is too long.
 func ruleList(norm Norm, ids []string) string {
-	var b strings.Builder
-	if len(ids) > shownRules {
-		b.WriteString("The beginning of each; `norm context ID` gives the rule.\n\n")
-	}
+	var full, short strings.Builder
 	for _, id := range ids {
-		text := ruleText(norm.Rules[id])
-		if len(ids) > shownRules {
-			text = beginning(norm.Rules[id].Text)
-		}
-		fmt.Fprintf(&b, "- %s. %s\n", id, text)
+		fmt.Fprintf(&full, "- %s. %s\n", id, ruleText(norm.Rules[id]))
+		fmt.Fprintf(&short, "- %s. %s\n", id, beginning(norm.Rules[id].Text))
+	}
+	if full.Len() > shownText {
+		return beginnings + "\n\n" + short.String()
 	}
 
-	return b.String()
+	return full.String()
 }
 
 // Search renders the terms and rules that contain each word of a query, in the singular or the plural.

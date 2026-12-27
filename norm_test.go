@@ -340,6 +340,32 @@ func TestContextNamesTheLikelyTermForAnotherWord(t *testing.T) {
 	}
 }
 
+func TestContextBoundsALongListOfRules(t *testing.T) {
+	const long = "Orders one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen."
+	const short = "- ORD-2. Orders one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen …\n"
+	const hint = "norm context ID"
+	some, many := good, good
+	for i := range 300 {
+		rule := fmt.Sprintf("  ORD-%d: %s\n", i+2, long)
+		if i < 50 {
+			some += rule
+		}
+		many += rule
+	}
+	for _, c := range []struct{ norm, name, want, not string }{
+		{some, "norm", "- ORD-2. " + long + "\n", hint},
+		{many, "norm", hint, long},
+		{some, "Order", short, "too many"},
+		{many, "Order", "\n300, too many to list. Add a word: `norm context \"Order WORD\"`.\n", short},
+		{many, "Order sixteen", short, long},
+	} {
+		out, err := runNorm(t, c.norm, goodDoc, goodTest, "context", c.name)
+		if err != nil || !strings.Contains(out, c.want) || strings.Contains(out, c.not) {
+			t.Errorf("%d rules, %s: err %v, out:\n%.600s", strings.Count(c.norm, "ORD-"), c.name, err, out)
+		}
+	}
+}
+
 func TestContextSearchesAnotherWord(t *testing.T) {
 	norm := good + "  ORD-2: A paid order ships.\n  ORD-3: Links to a parcel stay.\n"
 	const head = "\n\nNo topic, term, rule or file has this name. These contain it.\n"
