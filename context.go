@@ -143,8 +143,9 @@ const shownText = 12000
 
 const beginnings = "The beginning of each; `norm context ID` gives the rule."
 
-// PathContext renders what the norm says about a file or a folder: the terms whose code is there, and
-// the rules that tests name: its own tests, and then the others that import it.
+// PathContext renders what the norm says about a file or a folder: the terms whose code is there, the
+// terms whose code it uses, and the rules that tests name: its own tests, and then the others that
+// import it.
 func PathContext(norm Norm, project fs.FS, place string) (string, error) {
 	named, _, _, err := readTests(norm, newRuleIDs(norm), project)
 	if err != nil {
@@ -155,13 +156,15 @@ func PathContext(norm Norm, project fs.FS, place string) (string, error) {
 		return "", err
 	}
 
-	var terms, own, other []string
+	var terms, used, own, other []string
 	for _, name := range sortedKeys(norm.Terms) {
 		if slices.ContainsFunc(norm.Terms[name].Code, func(ref string) bool {
 			file, _, _ := strings.Cut(ref, "#")
 			return within(file, place)
 		}) {
 			terms = append(terms, name)
+		} else if index != nil && slices.ContainsFunc(norm.Terms[name].Code, func(ref string) bool { return index.usedWithin(ref, place) }) {
+			used = append(used, name)
 		}
 	}
 	users := map[string]bool{}
@@ -179,11 +182,14 @@ func PathContext(norm Norm, project fs.FS, place string) (string, error) {
 
 	var b strings.Builder
 	fmt.Fprintf(&b, "# %s\n", place)
-	if len(terms)+len(own)+len(other) == 0 {
-		b.WriteString("\nNo term names its code, and no test of it names a rule.\n")
+	if len(terms)+len(used)+len(own)+len(other) == 0 {
+		b.WriteString("\nNo term names its code or the code that it uses, and no test of it names a rule.\n")
 	}
 	if len(terms) > 0 {
 		fmt.Fprintf(&b, "\n## Terms\n\n%s", definitions(norm, terms))
+	}
+	if len(used) > 0 {
+		fmt.Fprintf(&b, "\n## Terms that it uses\n\n%s\n`norm context TERM` gives the rules of a term.\n", definitions(norm, used))
 	}
 	if len(own) > 0 {
 		fmt.Fprintf(&b, "\n## Rules of its own tests\n\n%s", ruleList(norm, own))

@@ -13,6 +13,8 @@ import (
 	"strings"
 	"testing"
 	"testing/fstest"
+
+	"github.com/goccy/go-yaml"
 )
 
 const good = `
@@ -353,7 +355,7 @@ func TestContextOfAFilePutsItsOwnTestsFirst(t *testing.T) {
 	}
 	// The own test does not import the file.
 	code := goodCode.with("src/a.test.ts", "test('[ORD-2]')\n").with("src/all.test.ts", "import { a } from './a'\nf(a)\ntest('[ORD-2]')\n"+marks)
-	want := "# src/a.ts\n\n## Rules of its own tests\n\n- ORD-2. Orders close.\n\n## Rules of other tests that use it\n\n" +
+	want := "# src/a.ts\n\n## Terms that it uses\n\n- Order: What a customer buys.\n\n`norm context TERM` gives the rules of a term.\n\n## Rules of its own tests\n\n- ORD-2. Orders close.\n\n## Rules of other tests that use it\n\n" +
 		"Too many to show; `norm context ID` gives a rule.\n\n" + strings.Join(ids, ", ") + "\n"
 	if out, err := runIn(project(t, norm, goodDoc, goodTest, code), "context", "src/a.ts"); err != nil || out != want {
 		t.Errorf("err %v, out:\n%s", err, out)
@@ -777,17 +779,20 @@ func TestContextOfAPathGivesTheRulesOfItsTests(t *testing.T) {
 		with("src/index.ts", "export * from './a'\n").
 		with("src/shop/a.test.ts", "import { a } from '..'\nf(a)\ntest('[ORD-4]')\n").
 		with("src/shop/late.test.ts", "const late = await import('../late.ts')\ntest('[ORD-4]')\n").
-		with("src/late.ts", "export const late = 1\n")
+		with("src/late.ts", "export const late = 1\n").
+		with("src/lone.ts", "export const lone = 1\n")
 	root := project(t, norm, goodDoc, goodTest, code)
 	const two, three, four = "- ORD-2. Orders close.\n", "- ORD-3. Orders open.\n", "- ORD-4. Orders wait.\n"
 	const own, other = "\n## Rules of its own tests\n\n", "\n## Rules of other tests that use it\n\n"
+	const uses = "\n## Terms that it uses\n\n- Order: What a customer buys.\n\n`norm context TERM` gives the rules of a term.\n"
 	for place, want := range map[string]string{
 		"src/order.ts":            "# src/order.ts\n\n## Terms\n\n- Order: What a customer buys.\n" + other + two,
 		"./src/shop/":             "# src/shop\n" + own + two + three + four,
 		"src/shop/open.test.ts":   "# src/shop/open.test.ts\n" + own + three,
-		"src/a.ts":                "# src/a.ts\n" + other + four,
+		"src/a.ts":                "# src/a.ts\n" + uses + other + four,
 		"src/late.ts":             "# src/late.ts\n" + other + four,
-		"src/b.ts":                "# src/b.ts\n\nNo term names its code, and no test of it names a rule.\n",
+		"src/b.ts":                "# src/b.ts\n" + uses,
+		"src/lone.ts":             "# src/lone.ts\n\nNo term names its code or the code that it uses, and no test of it names a rule.\n",
 		filepath.Join("pkg", "."): "# pkg\n" + own + "- ORD-1. While sales are frozen, no order is active. (never Order: freeze is on and status is active)\n",
 	} {
 		if out, err := runIn(root, "context", place); err != nil || out != want {
@@ -1014,5 +1019,88 @@ func TestCheckSincePrintsTheRulesOfTheChangedFiles(t *testing.T) {
 	}
 	if out, err := runIn(root, "check"); err != nil || out != "ok: 2 terms, 1 rules, 0 untested\n" {
 		t.Fatalf("without -since: err %v, out:\n%s", err, out)
+	}
+}
+
+func TestDraftProposesARuleForEachTestAndATermThatATestAndOtherCodeUse(t *testing.T) {
+	project := fstest.MapFS{
+		"src/orderLine/line.ts":                {Data: []byte("export class OrderLine {}\nexport class Unused {}\nexport class FakeLine {}\nexport const MAX_LINES = 3\n")},
+		"src/shop.ts":                          {Data: []byte("import { OrderLine, Unused } from './orderLine/line'\nf(OrderLine, Unused)\n")},
+		"src/shop.test.ts":                     {Data: []byte("it('is in another folder', () => {})\n")},
+		"src/orderLine/line.test.ts":           {Data: []byte("import { OrderLine } from './line'\ndescribe('OrderLine', () => {\n  it('keeps its price', () => { new OrderLine(new FakeLine()) })\n  it('should return correct price', () => {})\n  it('should return correct count', () => {})\n  it('should return correct tax and more', () => {})\n  it('should return correct', () => {})\n  it.each([1, 2])(`refuses a count of\n    zero`, () => {})\n})\ntest.skip('stands alone', () => {})\n")},
+		"src/orderLine/line_test.go":           {Data: []byte("package line\n\nfunc TestLineKeepsItsOrder(t *testing.T) {}\n\nfunc helper() {}\n")},
+		"src/orderLine/test_line.py":           {Data: []byte("def test_line_has_a_price():\n    pass\n")},
+		"src/orderLine/node_modules/x.test.ts": {Data: []byte("it('is not ours', () => {})\n")},
+	}
+	got, err := Draft(Norm{}, project, "src/orderLine")
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := `# A draft from the tests under src/orderLine. Nothing in it is checked.
+# Join the lines that state one rule, write the rule in the words of the product, and give it your own number.
+# ` + "`norm tag ID FILE:LINE…`" + ` puts the ID into the names of its tests. A test that states no rule needs no ID.
+is: ""
+terms:
+  Order Line:
+    is: ""
+    code: ["src/orderLine/line.ts#OrderLine"]
+rules:
+  # src/orderLine/line.test.ts
+  OL-1: "OrderLine: keeps its price" # line 3
+  OL-2: "OrderLine: should return correct …" # 3 tests, lines 4 to 6
+  #   … price (line 4); count (line 5); tax and more (line 6)
+  OL-3: "OrderLine: should return correct" # line 7
+  OL-4: "OrderLine: refuses a count of zero" # line 8
+  OL-5: "stands alone" # line 11
+  # src/orderLine/line_test.go
+  OL-6: "Line Keeps Its Order" # line 3
+  # src/orderLine/test_line.py
+  OL-7: "line has a price" # line 1
+`
+	if got != want {
+		t.Errorf("got:\n%s\nwant:\n%s", got, want)
+	}
+
+	var norm Norm
+	if err := yaml.Unmarshal([]byte(got), &norm); err != nil || len(norm.Rules) != 7 || len(norm.Terms) != 1 {
+		t.Errorf("the draft is no topic: %v, %d rules, %d terms", err, len(norm.Rules), len(norm.Terms))
+	}
+
+	has := Norm{Terms: map[string]Term{"Order line": {Code: []string{"src/orderLine/line.ts#OrderLine"}}}, Rules: map[string]Rule{"OL-1": {}, "OL-4.2": {}, "OLD-9": {}}}
+	project["src/orderLine/line.test.ts"] = &fstest.MapFile{Data: []byte("it('keeps its price [OL-1]', () => {})\nit('is new', () => {})\n")}
+	got, err = Draft(has, project, "src/orderLine")
+	if err != nil || strings.Contains(got, "terms:") || strings.Contains(got, "keeps its price") || !strings.Contains(got, `OL-5: "is new" # line 2`) {
+		t.Errorf("err %v, with a norm:\n%s", err, got)
+	}
+
+	if _, err := Draft(Norm{}, project, "docs"); err == nil {
+		t.Error("a folder without tests gave a draft")
+	}
+}
+
+func TestTagPutsTheIDOfARuleIntoTheNamesOfTests(t *testing.T) {
+	norm := strings.Replace(good, "tests: [", "tests: [{ files: \"src/**/*.test.ts\" }, ", 1) + "  ORD-2: Orders close.\n  ORD-21: Orders open.\n"
+	test := "describe('Order', () => {\n  it('closes', () => {})\n  it(`opens\n    late [ORD-21]`, () => {})\n  it.each([1])(\"waits [ORD-2]\", () => {})\n})\n"
+	root := project(t, norm, goodDoc, goodTest, goodCode.with("src/a.test.ts", test).with("src/b_test.go", "package b\n\nfunc TestB(t *testing.T) {}\n"))
+	out, err := runIn(root, "tag", "ORD-2", "src/a.test.ts:2", "src/a.test.ts:3", "./src/a.test.ts:5", "src/a.test.ts:2")
+	if err != nil || out != "2 test names got ORD-2\n" {
+		t.Fatalf("err %v, out %s", err, out)
+	}
+	want := "describe('Order', () => {\n  it('closes [ORD-2]', () => {})\n  it(`opens\n    late [ORD-21] [ORD-2]`, () => {})\n  it.each([1])(\"waits [ORD-2]\", () => {})\n})\n"
+	if got, _ := os.ReadFile(filepath.Join(root, "src/a.test.ts")); string(got) != want {
+		t.Errorf("got:\n%s", got)
+	}
+	if out, err := runIn(root, "check"); err != nil {
+		t.Errorf("check after tag: %v\n%s", err, out)
+	}
+	for _, c := range [][]string{
+		{"ORD-9", "src/a.test.ts:2", "unknown rule ORD-9"},
+		{"ORD-2", "src/a.test.ts:1", "no test starts on this line"},
+		{"ORD-2", "src/b_test.go:3", "write the ID yourself"},
+		{"ORD-2", "src/a.test.ts", "want a test file and a line"},
+	} {
+		if _, err := runIn(root, "tag", c[0], c[1]); err == nil || !strings.Contains(err.Error(), c[2]) {
+			t.Errorf("%v: got %v", c, err)
+		}
 	}
 }

@@ -6,6 +6,8 @@ Norm keeps what is true about a project in one place, `norm.yaml`: what its word
 - `norm context` gives an agent the part it needs: a topic, a term, a rule, or what to know before a change of a file or a folder.
 - `norm transitions` prints a lifecycle as JSON, for a test that replays it against the code.
 - `norm chart` prints a lifecycle as a Mermaid chart of its states.
+- `norm tag` puts the ID of a rule into the names of its tests.
+- `norm draft` prints a draft of a topic from the tests of a folder, to start a norm or to find what a norm does not state yet.
 
 Run `norm` for the commands with examples.
 
