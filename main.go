@@ -36,7 +36,8 @@ More:
   norm chart TERM                  The lifecycle of a term as a Mermaid chart of its states
   norm draft src/orders            A draft of a topic from the tests of a folder: a rule for each test,
                                    a term for each definition that a test uses. It needs no norm.yaml,
-                                   and with one it prints only what the norm does not have
+                                   and with one it prints only what the norm does not have.
+                                   It ends with the functions and methods that no test calls
   norm tag ORD-1 src/a.test.ts:12  Put the ID of a rule into the name of the test on that line. Several
                                    places can follow, and the draft gives them. TypeScript only
   norm skill                       The guide for agents: how to use, write and start a norm

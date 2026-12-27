@@ -1116,3 +1116,34 @@ func TestCheckReportsARuleThatOnlyATestThatDoesNotRunNames(t *testing.T) {
 		t.Errorf("err %v, out:\n%s", err, out)
 	}
 }
+
+func TestDraftListsTheCodeThatOtherCodeUsesAndNoTestCalls(t *testing.T) {
+	project := fstest.MapFS{
+		"src/cart/cart.ts": {Data: []byte("export class Cart {\n  constructor() {}\n  add() {}\n  total() {}\n  private sum() {}\n  clear = () => {}\n}\n" +
+			"export function open() {}\nexport const close = () => {}\nexport function tested() {}\nfunction own() {}\nexport class Fake {\n  add() {}\n}\n")},
+		"src/cart/cart.test.ts":  {Data: []byte("import { Cart, Fake, tested } from './cart'\nit('adds [CAR-1]', () => { new Cart().add(new Fake()); tested() })\n")},
+		"src/shop.ts":            {Data: []byte("import { Cart, open, close, tested } from './cart/cart'\nf(Cart, open, close, tested)\n")},
+		"src/shop.test.ts":       {Data: []byte("import { Cart } from './cart/cart'\nit('clears', () => { new Cart().clear() })\n")},
+		"src/cart/stock.go":      {Data: []byte("package cart\n\ntype Stock struct{}\n\nfunc (s Stock) Take() {}\nfunc (s Stock) put() {}\nfunc Fill() { Stock{}.Take() }\n")},
+		"src/cart/use.go":        {Data: []byte("package cart\n\nfunc Use() { Fill(); _ = Stock{} }\n")},
+		"src/cart/stock_test.go": {Data: []byte("package cart\n\nfunc TestFill(t *testing.T) { Fill() }\n")},
+	}
+	norm := Norm{Terms: map[string]Term{"Cart": {Code: []string{"src/cart/cart.ts#Cart"}}, "Stock": {Code: []string{"src/cart/stock.go#Stock"}}}, Rules: map[string]Rule{"CAR-1": {}}}
+	got, err := Draft(norm, project, "src/cart")
+	want := `# A draft from the tests under src/cart. Nothing in it is checked.
+# It leaves out the tests that name a rule of the norm, and the code of its terms.
+# Join the lines that state one rule, write the rule in the words of the product, and give it your own number.
+# ` + "`norm tag ID FILE:LINE…`" + ` puts the ID into the names of its tests. A test that states no rule needs no ID.
+rules:
+  # src/cart/stock_test.go
+  CAR-2: "Fill" # line 3
+# No test calls these. Another function that a test calls can still run them.
+#   src/cart/cart.ts:4 Cart.total
+#   src/cart/cart.ts:8 open
+#   src/cart/cart.ts:9 close
+#   src/cart/stock.go:5 Stock.Take
+`
+	if err != nil || got != want {
+		t.Errorf("err %v, got:\n%s", err, got)
+	}
+}
