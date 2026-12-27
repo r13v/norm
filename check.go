@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"io/fs"
 	"maps"
+	"path"
 	"regexp"
 	"slices"
 	"strings"
@@ -296,6 +297,9 @@ func expand(project fs.FS, field string, globs []string) ([]string, error) {
 // testNames are the places where the tests name a rule, such as "src/a.test.ts:12", by its ID.
 type testNames map[string][]testPlace
 
+// offTest stands before the ID of a rule for the tests that name it and do not run.
+const offTest = "off "
+
 type testPlace struct {
 	File string
 	Line int
@@ -303,7 +307,8 @@ type testPlace struct {
 
 func (p testPlace) String() string { return fmt.Sprintf("%s:%d", p.File, p.Line) }
 
-// readTests finds the rules that the tests name. The problems are about the names, not the rules.
+// readTests finds the rules that the tests name. A TypeScript test that does not run, such as
+// `it.skip`, is under "off " and its ID. The problems are about the names, not the rules.
 func readTests(norm Norm, ids ruleIDs, project fs.FS) (named testNames, files map[string]bool, problems []string, err error) {
 	named, files = testNames{}, map[string]bool{}
 	for _, suite := range norm.Tests {
@@ -324,6 +329,14 @@ func readTests(norm Norm, ids ruleIDs, project fs.FS) (named testNames, files ma
 			}
 
 			text := string(data)
+			var off []title
+			if strings.Contains(path.Ext(file), "ts") {
+				titles, err := readTitles(project, file)
+				if err != nil {
+					return nil, nil, nil, err
+				}
+				off = slices.DeleteFunc(titles, func(t title) bool { return !t.off })
+			}
 			places := [][]int{{0, len(text)}}
 			if suite.Mark != "" {
 				places = mark.FindAllStringIndex(text, -1)
@@ -333,7 +346,11 @@ func readTests(norm Norm, ids ruleIDs, project fs.FS) (named testNames, files ma
 					start, end := place[0]+at[0], place[0]+at[1]
 					where := testPlace{file, 1 + strings.Count(text[:start], "\n")}
 					marked = true
-					if id := text[start:end]; !slices.Contains(named[id], where) {
+					id := text[start:end]
+					if slices.ContainsFunc(off, func(t title) bool { return t.line <= where.Line && where.Line <= t.last }) {
+						id = offTest + id
+					}
+					if !slices.Contains(named[id], where) {
 						named[id] = append(named[id], where)
 					}
 				}
@@ -366,7 +383,10 @@ func checkTests(norm Norm, ids ruleIDs, project fs.FS) ([]string, error) {
 
 	for _, id := range sortedIDs(norm.Rules) {
 		excused := strings.TrimSpace(norm.Rules[id].Untested) != ""
-		if len(named[id]) == 0 && !excused {
+		switch {
+		case len(named[id]) == 0 && !excused && len(named[offTest+id]) > 0:
+			problems = append(problems, fmt.Sprintf("rule %s: only a test that does not run names it, at %s", id, named[offTest+id][0]))
+		case len(named[id]) == 0 && !excused:
 			problems = append(problems, "rule "+id+": no test names it")
 		}
 		if len(named[id]) > 0 && excused {

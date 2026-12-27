@@ -76,6 +76,7 @@ An ID is two or more capital letters, a dash and a number: `ORD-1`, `ORD-1.2`. T
 `check` reports:
 
 - a rule that no test names and that has no `untested`;
+- a rule that only a TypeScript test which does not run names: `it.skip`, `it.todo`, `xit`, or a test in `describe.skip`;
 - a rule that has `untested` and that a test names;
 - a test, a document or a rule that names a rule which does not exist;
 - a line of a document that states a rule, such as `- ORD-1. A closed order …`;
