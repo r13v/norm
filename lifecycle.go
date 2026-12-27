@@ -20,6 +20,8 @@ type Lifecycle struct {
 	// Events maps an event to its cases. The first case that fits applies; when none fits, the
 	// event changes nothing.
 	Events map[string][]Case `yaml:"events"`
+	// End fits the states where a life may stop. With it, every reachable state needs a way to one.
+	End Condition `yaml:"end"`
 	// Replay is the test file that replays the transitions against the code, as a path from the
 	// project root. Untested is the reason why there is none.
 	Replay   string `yaml:"replay"`
@@ -183,6 +185,12 @@ func (l Lifecycle) checkShape() []string {
 		report("more than %d start states, make it smaller", maxStates)
 	}
 
+	if l.End != nil {
+		for _, p := range l.checkCondition(l.End) {
+			report("end: %s", p)
+		}
+	}
+
 	for _, event := range sortedKeys(l.Events) {
 		if len(l.Events[event]) == 0 {
 			report("event %q has no cases", event)
@@ -333,6 +341,11 @@ func (l Lifecycle) check() (life, []string) {
 			}
 		}
 	}
+	if l.End != nil {
+		if at := found.noEnd(l.End); at >= 0 {
+			problems = append(problems, "no way to an end from the last state of "+found.path(at))
+		}
+	}
 
 	return found, problems
 }
@@ -345,6 +358,88 @@ func (f life) pathTo(c Condition) string {
 	}
 
 	return f.path(at)
+}
+
+// noEnd gives the nearest state from which no order of events reaches an end, or -1.
+func (f life) noEnd(end Condition) int {
+	at := map[string]int{}
+	for i, r := range f.states {
+		at[r.state.key()] = i
+	}
+	before := make([][]int, len(f.states))
+	for _, t := range f.transitions {
+		if t.To != nil {
+			before[at[t.To.key()]] = append(before[at[t.To.key()]], at[t.From.key()])
+		}
+	}
+
+	ends := make([]bool, len(f.states))
+	var queue []int
+	for i, r := range f.states {
+		if end.holds(r.state) {
+			ends[i] = true
+			queue = append(queue, i)
+		}
+	}
+	for ; len(queue) > 0; queue = queue[1:] {
+		for _, from := range before[queue[0]] {
+			if !ends[from] {
+				ends[from] = true
+				queue = append(queue, from)
+			}
+		}
+	}
+
+	return slices.Index(ends, false)
+}
+
+// Chart draws the reachable states as a Mermaid state diagram. It joins the events between the same
+// two states and leaves out an event that changes nothing.
+func (l Lifecycle) Chart() (string, error) {
+	if problems := l.checkShape(); len(problems) > 0 {
+		return "", fmt.Errorf("%s", strings.Join(problems, "; "))
+	}
+	found, err := l.explore()
+	if err != nil {
+		return "", err
+	}
+
+	var b strings.Builder
+	b.WriteString("stateDiagram-v2\n")
+	at := map[string]int{}
+	for i, r := range found.states {
+		at[r.state.key()] = i
+		fmt.Fprintf(&b, "    state \"%s\" as s%d\n", strings.ReplaceAll(r.state.String(), "\"", "'"), i)
+	}
+	for i, r := range found.states {
+		if r.from < 0 {
+			fmt.Fprintf(&b, "    [*] --> s%d\n", i)
+		}
+	}
+
+	type arrow struct{ from, to int }
+	events := map[arrow][]string{}
+	var arrows []arrow
+	for _, t := range found.transitions {
+		if t.To == nil || t.To.key() == t.From.key() {
+			continue
+		}
+		a := arrow{at[t.From.key()], at[t.To.key()]}
+		if events[a] == nil {
+			arrows = append(arrows, a)
+		}
+		events[a] = append(events[a], t.Event)
+	}
+	for _, a := range arrows {
+		fmt.Fprintf(&b, "    s%d --> s%d: %s\n", a.from, a.to, strings.Join(events[a], ", "))
+	}
+	for i, r := range found.states {
+		if l.End != nil && l.End.holds(r.state) {
+			fmt.Fprintf(&b, "    s%d --> [*]\n", i)
+		}
+	}
+
+	return b.String(), nil
 }
 
 // Transitions lists what each event does in each reachable state, for a test that replays it.

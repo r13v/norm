@@ -31,11 +31,12 @@ After a change:
 
 More:
   norm transitions TERM            The lifecycle of a term as JSON, for a test that replays it
+  norm chart TERM                  The lifecycle of a term as a Mermaid chart of its states
   norm skill                       The guide for agents: how to use, write and start a norm
   norm skill references/norm-yaml.md
                                    All fields of norm.yaml, and what check reports
 
-Flags of check, context and transitions, before the name:
+Flags of check, context, transitions and chart, before the name:
   -root DIR                        The project, default "."
   -norm FILE                       Its norm, default ROOT/norm.yaml
 
@@ -92,6 +93,8 @@ func run(args []string, out io.Writer) error {
 		return printContext(*root, *path, flags.Args(), out)
 	case args[0] == "transitions" && flags.NArg() == 1:
 		return printTransitions(*root, *path, flags.Arg(0), out)
+	case args[0] == "chart" && flags.NArg() == 1:
+		return printChart(*root, *path, flags.Arg(0), out)
 	}
 
 	return errUsage
@@ -199,17 +202,9 @@ func printOne(norm Norm, project fs.FS, name string, out io.Writer) error {
 }
 
 func printTransitions(root, path, name string, out io.Writer) error {
-	norm, err := Load(root, path)
+	term, l, err := lifecycleOf(root, path, name)
 	if err != nil {
 		return err
-	}
-	term, err := norm.Find(name)
-	if err != nil {
-		return err
-	}
-	l := norm.Terms[term].Lifecycle
-	if l == nil {
-		return fmt.Errorf("term %q has no lifecycle", term)
 	}
 	transitions, err := l.Transitions()
 	if err != nil {
@@ -217,4 +212,36 @@ func printTransitions(root, path, name string, out io.Writer) error {
 	}
 
 	return json.NewEncoder(out).Encode(transitions)
+}
+
+func printChart(root, path, name string, out io.Writer) error {
+	term, l, err := lifecycleOf(root, path, name)
+	if err != nil {
+		return err
+	}
+	chart, err := l.Chart()
+	if err != nil {
+		return fmt.Errorf("term %q: lifecycle: %w", term, err)
+	}
+	fmt.Fprint(out, chart)
+
+	return nil
+}
+
+// lifecycleOf loads the norm and gives the lifecycle of the term with this name.
+func lifecycleOf(root, path, name string) (string, *Lifecycle, error) {
+	norm, err := Load(root, path)
+	if err != nil {
+		return "", nil, err
+	}
+	term, err := norm.Find(name)
+	if err != nil {
+		return "", nil, err
+	}
+	l := norm.Terms[term].Lifecycle
+	if l == nil {
+		return "", nil, fmt.Errorf("term %q has no lifecycle", term)
+	}
+
+	return term, l, nil
 }

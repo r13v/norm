@@ -5,6 +5,7 @@ Norm keeps what is true about a project in one place, `norm.yaml`: what its word
 - `norm check` compares the file with the documents, the tests and the code. It uses no LLM.
 - `norm context` gives an agent the part it needs: a topic, a term, a rule, or what to know before a change of a file or a folder.
 - `norm transitions` prints a lifecycle as JSON, for a test that replays it against the code.
+- `norm chart` prints a lifecycle as a Mermaid chart of its states.
 
 Run `norm` for the commands with examples.
 
