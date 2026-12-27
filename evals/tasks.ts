@@ -37,7 +37,7 @@ export const tasks: Task[] = [
 		rules: ["HIS-4"],
 		file: history,
 		request:
-			"Undo and redo do not work: in `src/history/history.ts` the methods `#recordManagedUpdate`, `#navigate` and `#seek` are not implemented. Write them. A managed update adds an entry, and consecutive control edits of one path within `groupWindow` share one. `limit` bounds the entries. `#seek` with a number that is not an integer throws FP401 \"History seek index must be an integer\", and an index without an entry is \"unavailable\".",
+			"Undo and redo do not work: in `src/history/history.ts` the methods `#recordManagedUpdate`, `#navigate` and `#seek` are not implemented. Write them. A managed update adds an entry, and consecutive control edits of one path within `groupWindow` share one; `Date.now()` gives the time. `limit` bounds the entries. `#seek` with a number that is not an integer throws FP401 \"History seek index must be an integer\", and an index without an entry is \"unavailable\".",
 		tests: ["src/history/history.test.ts"],
 		stub: [
 			{
