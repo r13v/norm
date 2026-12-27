@@ -34,11 +34,13 @@ After a change:
 More:
   norm transitions TERM            The lifecycle of a term as JSON, for a test that replays it
   norm chart TERM                  The lifecycle of a term as a Mermaid chart of its states
+  norm draft src/orders            A draft of a topic from the tests of a folder: a rule for each test,
+                                   a term for each definition that a test uses. It needs no norm.yaml
   norm skill                       The guide for agents: how to use, write and start a norm
   norm skill references/norm-yaml.md
                                    All fields of norm.yaml, and what check reports
 
-Flags of check, context, transitions and chart, before the name:
+Flags of check, context, transitions, chart and draft, before the name:
   -root DIR                        The project, default "."
   -norm FILE                       Its norm, default ROOT/norm.yaml
 
@@ -89,6 +91,10 @@ func run(args []string, out io.Writer) error {
 		return errUsage
 	case args[0] == "skill" && flags.NArg() <= 1:
 		text, err := Skill(flags.Arg(0))
+		fmt.Fprint(out, text)
+		return err
+	case args[0] == "draft" && flags.NArg() == 1:
+		text, err := Draft(os.DirFS(*root), filepath.ToSlash(flags.Arg(0)))
 		fmt.Fprint(out, text)
 		return err
 	case args[0] == "context":

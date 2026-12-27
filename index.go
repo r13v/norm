@@ -134,6 +134,22 @@ func (x *Index) UsedIn(file, name string) map[string]int {
 	return uses
 }
 
+// usedWithin is true when a file or a folder uses the definition "path/to/file.ts#Name" of another place.
+func (x *Index) usedWithin(ref, where string) bool {
+	file, name, _ := strings.Cut(ref, "#")
+	if x.files[file] == nil || within(file, where) {
+		return false
+	}
+	name, _, _ = strings.Cut(name, ".")
+	for user := range x.uses([]place{{file, name}}) {
+		if within(user, where) {
+			return true
+		}
+	}
+
+	return false
+}
+
 // UsersOf finds the files that use or import something of a file or of a folder.
 func (x *Index) UsersOf(where string) map[string]bool {
 	users := map[string]bool{}
