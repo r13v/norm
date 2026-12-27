@@ -84,7 +84,7 @@ func CheckModel(norm Norm) []string {
 		}
 	}
 
-	for _, id := range sortedKeys(norm.Rules) {
+	for _, id := range sortedIDs(norm.Rules) {
 		rule := norm.Rules[id]
 		if !ruleID.MatchString(id) {
 			report("rule %q: ID must look like ABC-1", id)
@@ -154,7 +154,7 @@ func CheckProject(norm Norm, project fs.FS, changed changedLines) ([]string, err
 	for _, topic := range norm.Topics {
 		problems = append(problems, words.check("", fmt.Sprintf("topic %q", topic.Name), topic.Is)...)
 	}
-	for _, id := range sortedKeys(norm.Rules) {
+	for _, id := range sortedIDs(norm.Rules) {
 		problems = append(problems, words.check("", "rule "+id, norm.Rules[id].Text)...)
 	}
 	for _, line := range docs {
@@ -222,7 +222,7 @@ func (r ruleIDs) unknown(where, text string) []string {
 // that states rules, so a document must not state one, known or not.
 func checkMentions(norm Norm, ids ruleIDs, docs []docLine) []string {
 	var problems []string
-	for _, id := range sortedKeys(norm.Rules) {
+	for _, id := range sortedIDs(norm.Rules) {
 		problems = append(problems, ids.unknown("rule "+id, norm.Rules[id].Text)...)
 	}
 	for _, line := range docs {
@@ -364,7 +364,7 @@ func checkTests(norm Norm, ids ruleIDs, project fs.FS) ([]string, error) {
 		return nil, err
 	}
 
-	for _, id := range sortedKeys(norm.Rules) {
+	for _, id := range sortedIDs(norm.Rules) {
 		excused := strings.TrimSpace(norm.Rules[id].Untested) != ""
 		if len(named[id]) == 0 && !excused {
 			problems = append(problems, "rule "+id+": no test names it")

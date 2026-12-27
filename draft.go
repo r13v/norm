@@ -3,9 +3,12 @@ package main
 import (
 	"fmt"
 	"io/fs"
+	"os"
 	"path"
+	"path/filepath"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"unicode"
 
@@ -22,6 +25,8 @@ var (
 type title struct {
 	group, text string
 	line        int
+	// end is the place in the file where the name ends, or 0 when the name is no text.
+	end int
 }
 
 // sameStart is how many tests of a group must start with the same words to become one rule.
@@ -101,7 +106,8 @@ func Draft(norm Norm, project fs.FS, dir string) (string, error) {
 		ends := map[string][]string{}
 		for _, t := range titles {
 			starts[t.start()] = append(starts[t.start()], t.line)
-			ends[t.start()] = append(ends[t.start()], strings.Join(strings.Fields(t.text)[min(startWords, len(strings.Fields(t.text))):], " "))
+			words := strings.Fields(t.text)
+			ends[t.start()] = append(ends[t.start()], fmt.Sprintf("%s (line %d)", strings.Join(words[min(startWords, len(words)):], " "), t.line))
 		}
 		for _, t := range titles {
 			lines := starts[t.start()]
@@ -146,8 +152,11 @@ func Draft(norm Norm, project fs.FS, dir string) (string, error) {
 	if len(norm.Rules)+len(norm.Terms) > 0 {
 		out.WriteString("# It leaves out the tests that name a rule of the norm, and the code of its terms.\n")
 	}
-	out.WriteString("# Write each `is`. Join the lines that state one rule, write the rule in the words of the product, and give it\n# your own number. Then put its ID into the names of its tests. A test that states no rule needs no ID.\n")
-	out.WriteString("is: \"\"\n")
+	out.WriteString("# Join the lines that state one rule, write the rule in the words of the product, and give it your own number.\n")
+	out.WriteString("# `norm tag ID FILE:LINE…` puts the ID into the names of its tests. A test that states no rule needs no ID.\n")
+	if len(norm.Rules)+len(norm.Terms) == 0 {
+		out.WriteString("is: \"\"\n")
+	}
 	if len(refs) > 0 {
 		out.WriteString("terms:\n")
 	}
@@ -257,7 +266,7 @@ func (r *reader) titles(n *sitter.Node, group string, into *[]title) {
 			}
 			words := strings.Join(strings.Fields(strings.Trim(r.textOf(first), "'\"`")), " ")
 			if !strings.HasPrefix(name, "describe") {
-				*into = append(*into, title{group, words, line(first.StartPoint())})
+				*into = append(*into, title{group, words, line(first.StartPoint()), int(first.EndByte()) - 1})
 				continue
 			}
 			inside = title{group: group}.full(words)
@@ -265,12 +274,62 @@ func (r *reader) titles(n *sitter.Node, group string, into *[]title) {
 			name := r.field(child, "name")
 			words := r.textOf(name)
 			if after, ok := strings.CutPrefix(words, "Test"); ok && path.Ext(r.file) == ".go" {
-				*into = append(*into, title{"", splitName(after), line(name.StartPoint())})
+				*into = append(*into, title{text: splitName(after), line: line(name.StartPoint())})
 			} else if after, ok := strings.CutPrefix(words, "test_"); ok && path.Ext(r.file) == ".py" {
-				*into = append(*into, title{"", splitName(after), line(name.StartPoint())})
+				*into = append(*into, title{text: splitName(after), line: line(name.StartPoint())})
 			}
 			continue
 		}
 		r.titles(child, inside, into)
 	}
+}
+
+// Tag puts the ID of a rule into the names of the tests at the places "file:line", and gives how many
+// names it changed. A name that has the ID stays as it is.
+func Tag(norm Norm, root, id string, places []string) (int, error) {
+	if _, ok := norm.Rules[id]; !ok {
+		return 0, fmt.Errorf("unknown rule %s", id)
+	}
+	lines := map[string][]int{}
+	for _, p := range places {
+		file, number, _ := strings.Cut(p, ":")
+		n, err := strconv.Atoi(number)
+		if err != nil || languages[path.Ext(file)] == nil {
+			return 0, fmt.Errorf("%s: want a test file and a line, such as src/order.test.ts:12", p)
+		}
+		lines[path.Clean(filepath.ToSlash(file))] = append(lines[path.Clean(filepath.ToSlash(file))], n)
+	}
+
+	ids := newRuleIDs(norm)
+	changed := 0
+	for _, file := range sortedKeys(lines) {
+		titles, err := readTitles(os.DirFS(root), file)
+		if err != nil {
+			return changed, err
+		}
+		text, err := os.ReadFile(filepath.Join(root, file))
+		if err != nil {
+			return changed, err
+		}
+		// From the end of the file, so that an insert does not move the places before it.
+		slices.Sort(lines[file])
+		for _, n := range slices.Backward(slices.Compact(lines[file])) {
+			at := slices.IndexFunc(titles, func(t title) bool { return t.line == n })
+			switch {
+			case at < 0:
+				return changed, fmt.Errorf("%s:%d: no test starts on this line", file, n)
+			case titles[at].end == 0:
+				return changed, fmt.Errorf("%s:%d: the name of this test is no text, write the ID yourself", file, n)
+			case slices.ContainsFunc(ids.at(titles[at].text), func(at2 []int) bool { return titles[at].text[at2[0]:at2[1]] == id }):
+				continue
+			}
+			text = slices.Concat(text[:titles[at].end], []byte(" ["+id+"]"), text[titles[at].end:])
+			changed++
+		}
+		if err := os.WriteFile(filepath.Join(root, file), text, 0o644); err != nil {
+			return changed, err
+		}
+	}
+
+	return changed, nil
 }

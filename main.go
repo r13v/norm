@@ -37,11 +37,13 @@ More:
   norm draft src/orders            A draft of a topic from the tests of a folder: a rule for each test,
                                    a term for each definition that a test uses. It needs no norm.yaml,
                                    and with one it prints only what the norm does not have
+  norm tag ORD-1 src/a.test.ts:12  Put the ID of a rule into the name of the test on that line. Several
+                                   places can follow, and the draft gives them. TypeScript only
   norm skill                       The guide for agents: how to use, write and start a norm
   norm skill references/norm-yaml.md
                                    All fields of norm.yaml, and what check reports
 
-Flags of check, context, transitions, chart and draft, before the name:
+Flags of check, context, transitions, chart, draft and tag, before the name:
   -root DIR                        The project, default "."
   -norm FILE                       Its norm, default ROOT/norm.yaml
 
@@ -102,6 +104,14 @@ func run(args []string, out io.Writer) error {
 		}
 		text, err := Draft(norm, os.DirFS(*root), filepath.ToSlash(flags.Arg(0)))
 		fmt.Fprint(out, text)
+		return err
+	case args[0] == "tag" && flags.NArg() >= 2:
+		norm, err := Load(*root, *path)
+		if err != nil {
+			return err
+		}
+		changed, err := Tag(norm, *root, flags.Arg(0), flags.Args()[1:])
+		fmt.Fprintf(out, "%d test names got %s\n", changed, flags.Arg(0))
 		return err
 	case args[0] == "context":
 		return printContext(*root, *path, flags.Args(), out)

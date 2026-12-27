@@ -1037,8 +1037,8 @@ func TestDraftProposesARuleForEachTestAndATermThatATestAndOtherCodeUse(t *testin
 		t.Fatal(err)
 	}
 	want := `# A draft from the tests under src/orderLine. Nothing in it is checked.
-# Write each ` + "`is`" + `. Join the lines that state one rule, write the rule in the words of the product, and give it
-# your own number. Then put its ID into the names of its tests. A test that states no rule needs no ID.
+# Join the lines that state one rule, write the rule in the words of the product, and give it your own number.
+# ` + "`norm tag ID FILE:LINE…`" + ` puts the ID into the names of its tests. A test that states no rule needs no ID.
 is: ""
 terms:
   Order Line:
@@ -1048,7 +1048,7 @@ rules:
   # src/orderLine/line.test.ts
   OL-1: "OrderLine: keeps its price" # line 3
   OL-2: "OrderLine: should return correct …" # 3 tests, lines 4 to 6
-  #   … price; count; tax and more
+  #   … price (line 4); count (line 5); tax and more (line 6)
   OL-3: "OrderLine: should return correct" # line 7
   OL-4: "OrderLine: refuses a count of zero" # line 8
   OL-5: "stands alone" # line 11
@@ -1075,5 +1075,32 @@ rules:
 
 	if _, err := Draft(Norm{}, project, "docs"); err == nil {
 		t.Error("a folder without tests gave a draft")
+	}
+}
+
+func TestTagPutsTheIDOfARuleIntoTheNamesOfTests(t *testing.T) {
+	norm := strings.Replace(good, "tests: [", "tests: [{ files: \"src/**/*.test.ts\" }, ", 1) + "  ORD-2: Orders close.\n  ORD-21: Orders open.\n"
+	test := "describe('Order', () => {\n  it('closes', () => {})\n  it(`opens\n    late [ORD-21]`, () => {})\n  it.each([1])(\"waits [ORD-2]\", () => {})\n})\n"
+	root := project(t, norm, goodDoc, goodTest, goodCode.with("src/a.test.ts", test).with("src/b_test.go", "package b\n\nfunc TestB(t *testing.T) {}\n"))
+	out, err := runIn(root, "tag", "ORD-2", "src/a.test.ts:2", "src/a.test.ts:3", "./src/a.test.ts:5", "src/a.test.ts:2")
+	if err != nil || out != "2 test names got ORD-2\n" {
+		t.Fatalf("err %v, out %s", err, out)
+	}
+	want := "describe('Order', () => {\n  it('closes [ORD-2]', () => {})\n  it(`opens\n    late [ORD-21] [ORD-2]`, () => {})\n  it.each([1])(\"waits [ORD-2]\", () => {})\n})\n"
+	if got, _ := os.ReadFile(filepath.Join(root, "src/a.test.ts")); string(got) != want {
+		t.Errorf("got:\n%s", got)
+	}
+	if out, err := runIn(root, "check"); err != nil {
+		t.Errorf("check after tag: %v\n%s", err, out)
+	}
+	for _, c := range [][]string{
+		{"ORD-9", "src/a.test.ts:2", "unknown rule ORD-9"},
+		{"ORD-2", "src/a.test.ts:1", "no test starts on this line"},
+		{"ORD-2", "src/b_test.go:3", "write the ID yourself"},
+		{"ORD-2", "src/a.test.ts", "want a test file and a line"},
+	} {
+		if _, err := runIn(root, "tag", c[0], c[1]); err == nil || !strings.Contains(err.Error(), c[2]) {
+			t.Errorf("%v: got %v", c, err)
+		}
 	}
 }
