@@ -369,7 +369,11 @@ func usedIn(index *Index, ref string) string {
 
 func lifecycleText(l Lifecycle) string {
 	var b strings.Builder
-	fmt.Fprintf(&b, "At the start, %s. An event changes nothing when none of its cases fits; the first that fits applies.\n\n", l.Start)
+	fmt.Fprintf(&b, "At the start, %s. An event changes nothing when none of its cases fits; the first that fits applies.\n", l.Start)
+	if l.End != nil {
+		fmt.Fprintf(&b, "It can end when %s. Each state has a way to an end.\n", l.End)
+	}
+	b.WriteString("\n")
 	for _, event := range sortedKeys(l.Events) {
 		for _, c := range l.Events[event] {
 			when := "always"

@@ -139,6 +139,8 @@ Then correct the rule or the event `resume`.
 - Use a list for several values: `status: [active, paused]`. A list in `start` makes several start states.
 - Values are text. Put numbers and `true` in quotes.
 - `check` reports a case that never applies and a value that a variable never has.
+- To find a state that the term cannot leave, add `end` with the states where its life can stop: `end: { status: [closed, cancelled] }`. Then `check` reports a state from which no order of events reaches an end, with a shortest way to it.
+- `norm chart "Order"` prints the states and the events between them as a Mermaid chart. Give it to the person who decides whether the lifecycle is right.
 - For a rule about the past, add a variable that records the event. Example: for "a cancelled order never ships", the event `cancel` sets `cancelled before: "yes"`.
 - A lifecycle can have at most 10000 states. For counters, clocks and concurrent workers, use a model checker.
 
@@ -156,7 +158,7 @@ If there is no such test, write the reason in `untested` of the lifecycle.
 
 - Norm does not run tests. It checks only that a test names the rule and that the replay test exists.
 - Norm does not compare links with the code.
-- Norm does not report a state that no event can leave.
+- Without `end`, Norm does not report a state that no event can leave.
 - In code, `check` searches for banned words in the names outside functions and in the comments of these names. It does not search local names, comments inside functions and string literals.
 - In documents, `check` does not search code blocks, code spans and URLs for banned words.
 - `norm context FILE` finds the rules through the tests. First come the rules of the own test of the file: the test beside it with the same name, such as `close.test.ts` for `close.ts`. Then come the rules of the other tests that import the file. If they are too long, the output gives only their IDs. Without `code`, it does not follow imports.

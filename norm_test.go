@@ -128,6 +128,8 @@ func TestCheckReportsExactlyTheBrokenPart(t *testing.T) {
 		"rule broken at the start":    {old: "start: { freeze: \"off\"", new: "start: { freeze: [\"off\", \"on\"]", want: `rule ORD-1 breaks: (freeze: on, status: active) → (freeze: on, status: active)`},
 		"case that never applies":     {old: "        close:\n", new: "        close:\n          - { when: { freeze: \"on\", status: active }, set: { status: closed } }\n", want: lifecycleProblem + `event "close", case 1 never applies`},
 		"mistyped value":              {old: "[active, paused]", new: "[active, pused]", want: lifecycleProblem + `event "close", case 1: "status" is never "pused"`},
+		"state with no way to an end": {old: "      events:\n", new: "      end: { status: closed }\n      events:\n        lose: [{ when: { status: paused }, set: { status: lost } }]\n", want: lifecycleProblem + `no way to an end from the last state of (freeze: off, status: active) → freeze → lose → (freeze: on, status: lost)`},
+		"mistyped end":                {old: "      events:\n", new: "      end: { status: closd }\n      events:\n", want: lifecycleProblem + `end: "status" is never "closd"`},
 		"mistyped value in never":     {old: "never: { Order: { freeze: \"on\"", new: "never: { Order: { freeze: \"yes\"", want: `rule ORD-1: never: "freeze" is never "yes"`},
 		"unknown variable":            {old: "- { when: { status: [", new: "- { when: { mod: [", want: lifecycleProblem + `event "close", case 1: unknown variable "mod"`},
 		"variable without a start":    {old: "set: { status: closed }", new: "set: { status: closed, by: you }", want: lifecycleProblem + `event "close", case 1: sets "by", which has no start value`},
@@ -557,6 +559,30 @@ func TestTransitionsListEveryEventInEveryReachableState(t *testing.T) {
 ]`
 	if err != nil || out != strings.ReplaceAll(want, "\n", "")+"\n" {
 		t.Fatalf("err %v, out:\n%s", err, out)
+	}
+}
+
+func TestChartDrawsTheReachableStates(t *testing.T) {
+	norm := strings.Replace(good, "      events:\n", "      end: { status: closed }\n      events:\n", 1)
+	out, err := runNorm(t, norm, goodDoc, goodTest, "chart", "order")
+	want := `stateDiagram-v2
+    state "freeze: off, status: active" as s0
+    state "freeze: off, status: closed" as s1
+    state "freeze: on, status: paused" as s2
+    state "freeze: on, status: closed" as s3
+    [*] --> s0
+    s0 --> s1: close
+    s0 --> s2: freeze
+    s1 --> s3: freeze
+    s2 --> s3: close
+    s1 --> [*]
+    s3 --> [*]
+`
+	if err != nil || out != want {
+		t.Fatalf("err %v, out:\n%s", err, out)
+	}
+	if out, err := runNorm(t, norm, goodDoc, goodTest, "check"); err != nil {
+		t.Fatalf("a lifecycle where each state has a way to an end: err %v, out:\n%s", err, out)
 	}
 }
 
