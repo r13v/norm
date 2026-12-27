@@ -64,3 +64,7 @@ A larger project can split the file into topics, tie terms to symbols of Go, Pyt
 A word that you ban today is in a hundred old lines. `norm check -since main` reports banned words only on the lines that changed since the branch left `main`, uncommitted ones and new files included. The rest of the check stays complete. It needs the Git history back to that point.
 
 It also prints the rules that the tests of the changed files name, before the result line. An agent that runs the check at the end of a change reads the rules of its change without a question.
+
+## License
+
+[MIT](LICENSE)
