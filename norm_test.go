@@ -1104,3 +1104,15 @@ func TestTagPutsTheIDOfARuleIntoTheNamesOfTests(t *testing.T) {
 		}
 	}
 }
+
+func TestCheckReportsARuleThatOnlyATestThatDoesNotRunNames(t *testing.T) {
+	norm := strings.Replace(good, "tests: [", "tests: [{ files: \"src/**/*.test.ts\" }, ", 1) + "  ORD-2: Orders close.\n  ORD-3: Orders open.\n  ORD-4: Orders wait.\n  ORD-5: Orders end.\n"
+	test := "it.skip('closes [ORD-2]', () => {})\ndescribe.skip('Order', () => {\n  it(`opens\n    [ORD-3]`, () => {})\n})\nxit('waits [ORD-4]', () => {})\nit.todo('ends [ORD-5]')\nit('waits and ends [ORD-4]', () => {})\n"
+	out, err := runIn(project(t, norm, goodDoc, goodTest, goodCode.with("src/a.test.ts", test)), "check")
+	want := "rule ORD-2: only a test that does not run names it, at src/a.test.ts:1\n" +
+		"rule ORD-3: only a test that does not run names it, at src/a.test.ts:4\n" +
+		"rule ORD-5: only a test that does not run names it, at src/a.test.ts:7\n3 problems\n"
+	if !errors.Is(err, errProblems) || out != want {
+		t.Errorf("err %v, out:\n%s", err, out)
+	}
+}

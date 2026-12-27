@@ -18,7 +18,9 @@ import (
 var (
 	testFile = regexp.MustCompile(`(\.(test|spec)\.[mc]?tsx?|_test\.go|_test\.py)$|^test_[^/]*\.py$`)
 	// testCall is what TypeScript tests call to name a test or a group: `it`, `test.each`, `describe.skip`.
-	testCall = regexp.MustCompile(`^(describe|it|test)(\.\w+)*$`)
+	testCall = regexp.MustCompile(`^[xf]?(describe|it|test)(\.\w+)*$`)
+	// offCall is a test or a group that does not run: `xit`, `it.skip`, `test.todo`.
+	offCall = regexp.MustCompile(`^x|\.(skip|todo)\b`)
 )
 
 // title is the name of one test and the names of its groups.
@@ -27,6 +29,9 @@ type title struct {
 	line        int
 	// end is the place in the file where the name ends, or 0 when the name is no text.
 	end int
+	// last is the line where the name ends. off marks a test that does not run.
+	last int
+	off  bool
 }
 
 // sameStart is how many tests of a group must start with the same words to become one rule.
@@ -98,7 +103,7 @@ func Draft(norm Norm, project fs.FS, dir string) (string, error) {
 		if err != nil {
 			return "", err
 		}
-		titles = slices.DeleteFunc(titles, func(t title) bool { return len(ids.at(t.full(t.text))) > 0 })
+		titles = slices.DeleteFunc(titles, func(t title) bool { return !t.off && len(ids.at(t.full(t.text))) > 0 })
 		if len(titles) > 0 {
 			fmt.Fprintf(&rules, "  # %s\n", file)
 		}
@@ -237,17 +242,17 @@ func readTitles(project fs.FS, file string) ([]title, error) {
 	defer tree.Release()
 
 	var titles []title
-	r.titles(tree.RootNode(), "", &titles)
+	r.titles(tree.RootNode(), "", false, &titles)
 
 	return titles, nil
 }
 
-func (r *reader) titles(n *sitter.Node, group string, into *[]title) {
+func (r *reader) titles(n *sitter.Node, group string, off bool, into *[]title) {
 	for _, child := range n.Children() {
 		if !child.IsNamed() {
 			continue
 		}
-		inside := group
+		inside, insideOff := group, off
 		switch r.kind(child) {
 		case "call_expression":
 			// `it.each(cases)("name", …)` calls the result of a call.
@@ -265,8 +270,9 @@ func (r *reader) titles(n *sitter.Node, group string, into *[]title) {
 				break
 			}
 			words := strings.Join(strings.Fields(strings.Trim(r.textOf(first), "'\"`")), " ")
-			if !strings.HasPrefix(name, "describe") {
-				*into = append(*into, title{group, words, line(first.StartPoint()), int(first.EndByte()) - 1})
+			insideOff = off || offCall.MatchString(name)
+			if !strings.Contains(name, "describe") {
+				*into = append(*into, title{group, words, line(first.StartPoint()), int(first.EndByte()) - 1, line(first.EndPoint()), insideOff})
 				continue
 			}
 			inside = title{group: group}.full(words)
@@ -280,7 +286,7 @@ func (r *reader) titles(n *sitter.Node, group string, into *[]title) {
 			}
 			continue
 		}
-		r.titles(child, inside, into)
+		r.titles(child, inside, insideOff, into)
 	}
 }
 
