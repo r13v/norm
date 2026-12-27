@@ -400,14 +400,36 @@ func uncalled(project fs.FS, index *Index, code, tests []string) (string, error)
 		return known[place{file, name}]
 	}
 
-	var out strings.Builder
+	// owners keeps the types that have a method of a name.
+	callables, owners := map[string][]callable{}, map[string][]place{}
 	for _, file := range code {
 		found, err := readCallables(project, file)
 		if err != nil {
 			return "", err
 		}
-	next:
+		callables[file] = found
 		for _, c := range found {
+			if c.owner != "" {
+				owners[c.name] = append(owners[c.name], place{file, c.owner})
+			}
+		}
+	}
+	// ofAnother is true for a test that uses another type with a method of this name:
+	// the name in it tells nothing about this type.
+	ofAnother := func(test string, c callable, file string) bool {
+		for _, other := range owners[c.name] {
+			if other != (place{file, c.owner}) && slices.Contains(usersOf(other.file, other.name).tests, test) {
+				return true
+			}
+		}
+
+		return false
+	}
+
+	var out strings.Builder
+	for _, file := range code {
+	next:
+		for _, c := range callables[file] {
 			// Only what other code uses counts: the rest is a part of the tests, or of this file alone.
 			if len(usersOf(file, cmp.Or(c.owner, c.name)).code) == 0 {
 				continue
@@ -417,7 +439,11 @@ func uncalled(project fs.FS, index *Index, code, tests []string) (string, error)
 					continue
 				}
 			} else {
-				for _, test := range slices.Concat(tests, usersOf(file, c.owner).tests) {
+				own := usersOf(file, c.owner).tests
+				for _, test := range slices.Concat(tests, own) {
+					if !slices.Contains(own, test) && ofAnother(test, c, file) {
+						continue
+					}
 					if ok, err := names(test, c.name); err != nil {
 						return "", err
 					} else if ok {

@@ -54,7 +54,7 @@ Before you edit the norm, run `norm skill references/norm-yaml.md`. It describes
 4. Put the ID of each rule into the names of the tests that prove it: `norm tag ORD-1 src/order.test.ts:12 src/order.test.ts:30` does it for TypeScript tests, and the draft gives the lines. A test can name several rules: `[ORD-1] [ORD-2]`. Name a rule only in a test that fails when the rule is broken.
 5. Run `norm check` and correct the problems until it prints `ok`.
 6. Run `norm draft <folder>` again. It prints the tests that still name no rule. A test that states no rule can stay there.
-7. Read the list "No test calls these" at the end of the draft: the functions and methods of the folder that other code uses and no test calls. Their behavior is in no rule. For each one, write a test and a rule, or tell the user that it has none.
+7. Read the list "No test calls these" at the end of the draft: the functions and methods of the folder that other code uses and no test calls. Their behavior is in no rule. For each one, write a test and a rule, or tell the user that it has none. The list goes by names. It leaves out a method when a test of its type calls a method of another type that has the same name.
 
 ## Starting a norm
 
