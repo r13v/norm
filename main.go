@@ -23,6 +23,7 @@ Before a change:
   norm context "Order line"        One term: definition, links, lifecycle, rules, code and who uses it
   norm context ORD-1               One rule, its terms and the tests that name it
   norm context ORD-1 ORD-2 Order   Several names at once
+  norm context refund              Any other word: the terms and rules that contain it
 
 After a change:
   norm check                       Compare the norm with the documents, the tests and the code
@@ -90,14 +91,14 @@ func run(args []string, out io.Writer) error {
 	case args[0] == "context":
 		return printContext(*root, *path, flags.Args(), out)
 	case args[0] == "transitions" && flags.NArg() == 1:
-		return printTransitions(*path, flags.Arg(0), out)
+		return printTransitions(*root, *path, flags.Arg(0), out)
 	}
 
 	return errUsage
 }
 
 func check(root, path, since string, out io.Writer) error {
-	norm, err := Load(path)
+	norm, err := Load(root, path)
 	if err != nil {
 		return err
 	}
@@ -132,9 +133,9 @@ func check(root, path, since string, out io.Writer) error {
 	return nil
 }
 
-// printContext prints the map, or each of the names. An unknown name does not hide the others.
+// printContext prints the map, or each of the names. A name without an answer does not hide the others.
 func printContext(root, path string, names []string, out io.Writer) error {
-	norm, err := Load(path)
+	norm, err := Load(root, path)
 	if err != nil {
 		return err
 	}
@@ -178,6 +179,10 @@ func printOne(norm Norm, project fs.FS, name string, out io.Writer) error {
 		}
 		place := filepath.ToSlash(filepath.Clean(name))
 		if _, missing := fs.Stat(project, place); missing != nil {
+			if found := Search(norm, name); found != "" && !errors.Is(err, errBanned) {
+				fmt.Fprint(out, found)
+				return nil
+			}
 			return err
 		}
 		text, err := PathContext(norm, project, place)
@@ -193,8 +198,8 @@ func printOne(norm Norm, project fs.FS, name string, out io.Writer) error {
 	return nil
 }
 
-func printTransitions(path, name string, out io.Writer) error {
-	norm, err := Load(path)
+func printTransitions(root, path, name string, out io.Writer) error {
+	norm, err := Load(root, path)
 	if err != nil {
 		return err
 	}

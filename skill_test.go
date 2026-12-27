@@ -41,7 +41,7 @@ func TestTheExamplesOfTheDocumentsWork(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			norm, err := Load(filepath.Join(root, "norm.yaml"))
+			norm, err := Load(root, filepath.Join(root, "norm.yaml"))
 			if err != nil {
 				t.Errorf("%s: %v in\n%s", file, err, block[2])
 				continue
