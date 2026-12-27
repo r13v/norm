@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io/fs"
 	"maps"
+	"path"
 	"regexp"
 	"slices"
 	"strconv"
@@ -143,9 +144,9 @@ const shownText = 12000
 const beginnings = "The beginning of each; `norm context ID` gives the rule."
 
 // PathContext renders what the norm says about a file or a folder: the terms whose code is there, and
-// the rules that its tests name. Its tests are those in it and those that import it.
+// the rules that tests name: its own tests, and then the others that import it.
 func PathContext(norm Norm, project fs.FS, place string) (string, error) {
-	named, tests, _, err := readTests(norm, newRuleIDs(norm), project)
+	named, _, _, err := readTests(norm, newRuleIDs(norm), project)
 	if err != nil {
 		return "", err
 	}
@@ -154,7 +155,7 @@ func PathContext(norm Norm, project fs.FS, place string) (string, error) {
 		return "", err
 	}
 
-	var terms, rules []string
+	var terms, own, other []string
 	for _, name := range sortedKeys(norm.Terms) {
 		if slices.ContainsFunc(norm.Terms[name].Code, func(ref string) bool {
 			file, _, _ := strings.Cut(ref, "#")
@@ -163,33 +164,50 @@ func PathContext(norm Norm, project fs.FS, place string) (string, error) {
 			terms = append(terms, name)
 		}
 	}
-	about := map[string]bool{}
+	users := map[string]bool{}
 	if index != nil {
-		about = index.UsersOf(place)
-	}
-	for file := range tests {
-		about[file] = about[file] || within(file, place)
+		users = index.UsersOf(place)
 	}
 	for _, id := range sortedIDs(norm.Rules) {
-		if slices.ContainsFunc(named[id], func(p testPlace) bool { return about[p.File] }) {
-			rules = append(rules, id)
+		switch {
+		case slices.ContainsFunc(named[id], func(p testPlace) bool { return ownTest(p.File, place) }):
+			own = append(own, id)
+		case slices.ContainsFunc(named[id], func(p testPlace) bool { return users[p.File] }):
+			other = append(other, id)
 		}
 	}
 
 	var b strings.Builder
 	fmt.Fprintf(&b, "# %s\n", place)
-	if len(terms)+len(rules) == 0 {
+	if len(terms)+len(own)+len(other) == 0 {
 		b.WriteString("\nNo term names its code, and no test of it names a rule.\n")
 	}
 	if len(terms) > 0 {
 		fmt.Fprintf(&b, "\n## Terms\n\n%s", definitions(norm, terms))
 	}
-	if len(rules) > 0 {
-		b.WriteString("\n## Rules that its tests name\n\n")
+	if len(own) > 0 {
+		fmt.Fprintf(&b, "\n## Rules of its own tests\n\n%s", ruleList(norm, own))
 	}
-	b.WriteString(ruleList(norm, rules))
+	if len(other) > 0 {
+		list := ruleList(norm, other)
+		if b.Len()+len(list) > shownText {
+			list = "Too many to show; `norm context ID` gives a rule.\n\n" + strings.Join(other, ", ") + "\n"
+		}
+		fmt.Fprintf(&b, "\n## Rules of other tests that use it\n\n%s", list)
+	}
 
 	return b.String(), nil
+}
+
+var testMark = regexp.MustCompile(`^test_|[._]test$|\.spec$`)
+
+// ownTest says whether a test lies in the place or stands beside it with its name, as close.test.ts beside close.ts.
+func ownTest(test, place string) bool {
+	stem := func(file string) string { return strings.TrimSuffix(path.Base(file), path.Ext(file)) }
+	name := stem(test)
+
+	return within(test, place) ||
+		path.Dir(test) == path.Dir(place) && testMark.MatchString(name) && testMark.ReplaceAllString(name, "") == stem(place)
 }
 
 // ruleList gives the rules in full, or the beginning of each when the list is too long.

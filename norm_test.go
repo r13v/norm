@@ -7,6 +7,7 @@ import (
 	"maps"
 	"os"
 	"os/exec"
+	"path"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -336,6 +337,33 @@ func TestContextNamesTheLikelyTermForAnotherWord(t *testing.T) {
 	} {
 		if _, err := runNorm(t, good, goodDoc, "", "context", word); err == nil || err.Error() != want {
 			t.Errorf("want %s, got %v", want, err)
+		}
+	}
+}
+
+func TestContextOfAFilePutsItsOwnTestsFirst(t *testing.T) {
+	const long = "Orders one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen."
+	norm := strings.Replace(good, "tests: [", "tests: [{ files: \"src/**/*.test.ts\", mark: '\\[.*\\]' }, ", 1) + "  ORD-2: Orders close.\n"
+	marks, ids := "", []string{}
+	for i := range 200 {
+		id := fmt.Sprintf("ORD-%d", i+3)
+		norm, marks, ids = norm+"  "+id+": "+long+"\n", marks+"test('["+id+"]')\n", append(ids, id)
+	}
+	// The own test does not import the file.
+	code := goodCode.with("src/a.test.ts", "test('[ORD-2]')\n").with("src/all.test.ts", "import { a } from './a'\nf(a)\ntest('[ORD-2]')\n"+marks)
+	want := "# src/a.ts\n\n## Rules of its own tests\n\n- ORD-2. Orders close.\n\n## Rules of other tests that use it\n\n" +
+		"Too many to show; `norm context ID` gives a rule.\n\n" + strings.Join(ids, ", ") + "\n"
+	if out, err := runIn(project(t, norm, goodDoc, goodTest, code), "context", "src/a.ts"); err != nil || out != want {
+		t.Errorf("err %v, out:\n%s", err, out)
+	}
+}
+
+func TestOwnTest(t *testing.T) {
+	for test, file := range map[string]string{
+		"a/close.test.ts": "a/close.ts", "a/view.spec.tsx": "a/view.tsx", "a/close_test.go": "a/close.go", "a/test_close.py": "a/close.py",
+	} {
+		if !ownTest(test, file) || ownTest(test, "b/"+path.Base(file)) || ownTest(test, "a/other.ts") || ownTest(file, "a/close.js") {
+			t.Errorf("%s, %s", test, file)
 		}
 	}
 }
@@ -726,15 +754,15 @@ func TestContextOfAPathGivesTheRulesOfItsTests(t *testing.T) {
 		with("src/late.ts", "export const late = 1\n")
 	root := project(t, norm, goodDoc, goodTest, code)
 	const two, three, four = "- ORD-2. Orders close.\n", "- ORD-3. Orders open.\n", "- ORD-4. Orders wait.\n"
-	const rules = "\n## Rules that its tests name\n\n"
+	const own, other = "\n## Rules of its own tests\n\n", "\n## Rules of other tests that use it\n\n"
 	for place, want := range map[string]string{
-		"src/order.ts":            "# src/order.ts\n\n## Terms\n\n- Order: What a customer buys.\n" + rules + two,
-		"./src/shop/":             "# src/shop\n" + rules + two + three + four,
-		"src/shop/open.test.ts":   "# src/shop/open.test.ts\n" + rules + three,
-		"src/a.ts":                "# src/a.ts\n" + rules + four,
-		"src/late.ts":             "# src/late.ts\n" + rules + four,
+		"src/order.ts":            "# src/order.ts\n\n## Terms\n\n- Order: What a customer buys.\n" + other + two,
+		"./src/shop/":             "# src/shop\n" + own + two + three + four,
+		"src/shop/open.test.ts":   "# src/shop/open.test.ts\n" + own + three,
+		"src/a.ts":                "# src/a.ts\n" + other + four,
+		"src/late.ts":             "# src/late.ts\n" + other + four,
 		"src/b.ts":                "# src/b.ts\n\nNo term names its code, and no test of it names a rule.\n",
-		filepath.Join("pkg", "."): "# pkg\n" + rules + "- ORD-1. While sales are frozen, no order is active. (never Order: freeze is on and status is active)\n",
+		filepath.Join("pkg", "."): "# pkg\n" + own + "- ORD-1. While sales are frozen, no order is active. (never Order: freeze is on and status is active)\n",
 	} {
 		if out, err := runIn(root, "context", place); err != nil || out != want {
 			t.Errorf("%s: err %v, want:\n%s\nout:\n%s", place, err, want, out)
