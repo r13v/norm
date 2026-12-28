@@ -39,7 +39,8 @@ More:
                                    and with one it prints only what the norm does not have.
                                    It ends with the functions and methods that no test calls
   norm tag ORD-1 src/a.test.ts:12  Put the ID of a rule into the name of the test on that line. Several
-                                   places can follow, and the draft gives them. TypeScript only
+                                   places can follow, and the draft gives them. In a Go or Python
+                                   test the ID goes into a comment after the name
   norm skill                       The guide for agents: how to use, write and start a norm
   norm skill references/norm-yaml.md
                                    All fields of norm.yaml, and what check reports
