@@ -2,7 +2,7 @@
 
 Norm keeps what is true about a project in one place, `norm.yaml`: what its words mean, what must always hold, and how things change. It replaces a glossary that only people and models check.
 
-- `norm check` compares the file with the documents, the tests and the code. It uses no LLM.
+- `norm check` compares the file with the documents, the tests and the code. It also tries every state of the lifecycles and models. It uses no LLM.
 - `norm context` gives an agent the part it needs: a topic, a term, a rule, or what to know before a change of a file or a folder.
 - `norm transitions` prints a lifecycle as JSON, for a test that replays it against the code.
 - `norm chart` prints a lifecycle as a Mermaid chart of its states.
@@ -58,6 +58,8 @@ A larger project can split the file into topics, tie terms to symbols of Go, Pyt
     rule ORD-4 breaks: (freeze: off, status: none) → freeze sales → open → resume → (freeze: on, status: active)
 
 [The norm file](skill/references/norm-yaml.md) describes all fields, what `check` reports, and the limits. `norm skill references/norm-yaml.md` prints the same.
+
+For workers, queues, retries and leases, write a **model** in TLA+. `norm check` runs it without Java and links it to the rule: [Models](skill/references/norm-yaml.md#models).
 
 ## In a project with old documents
 

@@ -24,6 +24,8 @@ type Norm struct {
 	// Docs are globs from the project root.
 	Docs  []string `yaml:"docs"`
 	Tests []Suite  `yaml:"tests"`
+	// Models are globs of TLA+ modules from the project root. Each has a .cfg beside it.
+	Models []string `yaml:"models"`
 	// Code are globs of the Go, Python and TypeScript files, from the project root.
 	Code   []string        `yaml:"code"`
 	Except []Exception     `yaml:"except"`

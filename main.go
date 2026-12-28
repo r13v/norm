@@ -27,7 +27,8 @@ Before a change:
   norm context refund              Any other word: the terms and rules that contain it
 
 After a change:
-  norm check                       Compare the norm with the documents, the tests and the code
+  norm check                       Compare the norm with the documents, the tests and the code, and
+                                   try every state of its lifecycles and TLA+ models
   norm check -since main           The same, but banned words count only on the lines changed since main.
                                    It also prints the rules that the tests of the changed files name
 
@@ -154,7 +155,15 @@ func check(root, path, since string, out io.Writer) error {
 		fmt.Fprint(out, rules)
 	}
 
-	problems := append(CheckModel(norm), projectProblems...)
+	notes, modelProblems, err := CheckModels(norm, root, os.DirFS(root))
+	if err != nil {
+		return err
+	}
+	for _, note := range notes {
+		fmt.Fprintln(out, note)
+	}
+
+	problems := slices.Concat(CheckModel(norm), projectProblems, modelProblems)
 	for _, p := range problems {
 		fmt.Fprintln(out, p)
 	}
@@ -208,7 +217,11 @@ func printOne(norm Norm, project fs.FS, name string, out io.Writer) error {
 		if err != nil {
 			return err
 		}
-		fmt.Fprint(out, RuleContext(norm, named, id))
+		models, _, err := readModels(norm, project)
+		if err != nil {
+			return err
+		}
+		fmt.Fprint(out, RuleContext(norm, named, models, id))
 		return nil
 	}
 	term, err := norm.Find(name)

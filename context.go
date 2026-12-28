@@ -119,8 +119,8 @@ func Context(norm Norm, index *Index, name string) string {
 	return b.String()
 }
 
-// RuleContext renders one rule, the definitions of its terms and the tests that name it.
-func RuleContext(norm Norm, named testNames, id string) string {
+// RuleContext renders one rule, the definitions of its terms and the tests and models that name it.
+func RuleContext(norm Norm, named testNames, models []model, id string) string {
 	rule := norm.Rules[id]
 	terms := slices.Concat(rule.About, sortedKeys(rule.Never), termsIn(norm, rule.Text))
 	slices.Sort(terms)
@@ -133,6 +133,17 @@ func RuleContext(norm Norm, named testNames, id string) string {
 		for _, place := range named[id] {
 			text += "- " + place.String() + "\n"
 		}
+	}
+	places := ""
+	for _, m := range models {
+		for _, name := range sortedKeys(m.rules) {
+			if slices.Contains(m.rules[name], id) {
+				places += fmt.Sprintf("- %s:%d: %s\n", m.file, m.lines[name], name)
+			}
+		}
+	}
+	if places != "" {
+		text += "\n## Models\n\n" + places
 	}
 
 	return text

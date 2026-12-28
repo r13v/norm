@@ -30,6 +30,8 @@ If the task contradicts a rule, stop. Give the user the ID and the text of the r
 3. Run `norm check -since main`. It counts banned words only on the lines that you changed. It also prints the rules that the tests of the changed files name: read each rule and make sure that your change keeps it.
 4. Correct each reported problem.
 
+If `norm check` prints that a rule breaks in a model, find these steps in the code before you change anything: the design or the model is wrong. If you change code that an action of a model names, change the model too.
+
 `norm check` finds the ID in a test. It does not run the test and does not know what the test proves.
 
 ## Writing the norm
@@ -42,6 +44,7 @@ Before you edit the norm, run `norm skill references/norm-yaml.md`. It describes
 - **Rule**: write one statement that must always be true and that a test can prove. Include the exception or the edge case. Do not describe the implementation.
 - **`banned`**: add a word that is wrong everywhere in the project. If the word is correct for another thing, add it to `avoid`.
 - **Lifecycle**: add one only when several events change the same state.
+- **Model**: write a TLA+ model for a rule that the order of events of several workers, retries or timeouts can break. `norm check` tries every order. The section "Models" of the reference has an example.
 - **ID**: do not use the ID of a deleted rule again. Old tests and documents can still name it.
 - **Documents**: write the ID of the rule, not its text.
 - **`untested`**: use it only when a test cannot prove the rule. Write the reason.

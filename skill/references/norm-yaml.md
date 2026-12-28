@@ -47,6 +47,7 @@ rules:
 | `code` | Source files. Norm parses them, no other tool is necessary. |
 | `tests[].files` | One glob of test files. |
 | `tests[].mark` | A regular expression for the place of the IDs in a test. An ID in another place, such as a comment, does not count. Without `mark`, an ID anywhere in the file counts. |
+| `models` | Globs of TLA+ modules. `check` tries every state of each. See "Models". |
 | `except[]` | Allows a banned `word` in the files of `in`, inside a `phrase`, or both. `because` is required. An exception that allows nothing is an error. |
 
 ## Terms
@@ -145,7 +146,7 @@ Then correct the rule or the event `resume`.
 - To find a state that the term cannot leave, add `end` with the states where its life can stop: `end: { status: [closed, cancelled] }`. Then `check` reports a state from which no order of events reaches an end, with a shortest way to it.
 - `norm chart "Order"` prints the states and the events between them as a Mermaid chart. Give it to the person who decides whether the lifecycle is right.
 - For a rule about the past, add a variable that records the event. Example: for "a cancelled order never ships", the event `cancel` sets `cancelled before: "yes"`.
-- A lifecycle can have at most 10000 states. For counters, clocks and concurrent workers, use a model checker.
+- A lifecycle can have at most 10000 states. For counters, clocks and concurrent workers, write a model: see "Models".
 
 ### Replay it against the code
 
@@ -156,6 +157,58 @@ Then correct the rule or the event `resume`.
         expect the state "to"; when "to" is null, expect "from"
 
 If there is no such test, write the reason in `untested` of the lifecycle.
+
+## Models
+
+Use a model for a rule about several workers, a queue, a retry, a lease or a timeout, where the order of the events breaks the rule and a test sees only one order. A model is a [TLA+](https://lamport.azurewebsites.net/tla/tla.html) module with a TLC configuration beside it: `models/Lease.tla` and `models/Lease.cfg`. Norm has its own checker and needs no Java.
+
+Add `models: ["models/*.tla"]` to `norm.yaml`. Each file of the glob needs a `.cfg`, so keep a module that others extend out of the glob. Put the ID of the rule into a comment right above the invariant or the property that states it:
+
+```tla
+---- MODULE Lease ----
+EXTENDS Naturals, FiniteSets
+CONSTANTS Workers, MaxAttempts
+VARIABLES attempt, live, running
+
+Init == attempt = 0 /\ live = FALSE /\ running = {}
+\* claim() in src/jobs.ts
+Claim(w) == /\ ~live /\ attempt < MaxAttempts
+            /\ attempt' = attempt + 1 /\ live' = TRUE /\ running' = running \cup {w}
+\* The lease runs out, but the worker still runs.
+Expire == live /\ live' = FALSE /\ UNCHANGED <<attempt, running>>
+Next == Expire \/ \E w \in Workers : Claim(w)
+
+\* [JOB-1]
+OneWorker == Cardinality(running) <= 1
+====
+```
+
+```cfg
+INIT Init
+NEXT Next
+CONSTANTS
+  Workers = {a, b}
+  MaxAttempts = 2
+INVARIANT OneWorker
+CHECK_DEADLOCK FALSE
+```
+
+`check` tries every state and prints a shortest way to a broken rule, each step with the variables that it changed:
+
+    rule JOB-1 breaks in models/Lease.tla:15, OneWorker:
+      1. start: attempt = 0, live = FALSE, running = {}
+      2. Claim: attempt = 1, live = TRUE, running = {a}
+      3. Expire: live = FALSE
+      4. Claim: attempt = 2, live = TRUE, running = {a, b}
+
+It also reports an ID that is not above a definition, a definition with an ID that the `.cfg` does not check, a model that names no rule, a state without a next step, and a model of more than 1000000 states. For a model that holds, it prints the number of states.
+
+- A model is not a test. It proves the design, not the code, so `check` still wants a test that names the rule.
+- Write each action from the code, and name the function in a comment. When a rule breaks, first look whether the code can really do these steps.
+- When all rules hold, break the model on purpose, such as by removing a guard, and see that `check` reports the rule. A rule that you never saw break proves nothing.
+- Keep the constants small: two workers and two attempts find most mistakes. Give a timer that nothing reads its first value again, so equal situations are one state.
+- For "it always ends", write a property such as `<>(status = "done")`, and add the fairness (`WF_vars`) to the specification.
+- `check` stops at the first broken rule of a model. A model cannot run commands or write files.
 
 ## Limits
 
