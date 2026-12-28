@@ -223,7 +223,7 @@ func TestCheckRefusesAFileItCannotTrust(t *testing.T) {
 		"code of no language":   {"src/**/*.ts", "docs/*.md", "code: docs/a.md: Norm reads only .go, .mts, .py, .ts, .tsx"},
 		"removed key":           {"    banned:", "    starts: [active]\n    banned:", "starts"},
 		"glob without a match":  {"docs/*.md", "doc/*.md", "matches no file"},
-		"include of nothing":    {"docs:", "include: [\"parts/*.yaml\"]\ndocs:", "include: \"parts/*.yaml\" matches no file"},
+		"include of nothing":    {"docs:", "include: [\"parts/*.yaml\"]\ndocs:", "include: \"parts/*.yaml\" matches no file: write the topic, or add the line after it"},
 		"tests without a match": {"**/*_test.go", "**/*.spec.ts", "matches no file"},
 		"broken mark":           {"[^)]*", "[^", "mark: error parsing regexp"},
 	} {
@@ -965,6 +965,9 @@ func TestIndexFollowsImports(t *testing.T) {
 		"py/tests/test_order.py":  "from shop.order import Order as O\nO()",
 		"py/tests/test_star.py":   "from shop.order import *\nprint(f'{Order}')",
 		"py/tests/test_shop.py":   "import shop\nfrom shop import Order\nshop.Order(Order)",
+		// Two modules that import each other whole.
+		"py/src/ring/coin.py":  "from . import purse\nclass Coin: pass",
+		"py/src/ring/purse.py": "from . import coin\nx = coin.Coin",
 	})
 	for ref, want := range map[string]map[string]int{
 		"web/src/order.ts#Order":      {"web/src/named.ts": 2, "web/src/alias.ts": 1, "web/src/barrel.ts": 2, "web/src/exact.ts": 1, "web/src/passed.ts": 1, "web/src/spaced.ts": 1},
@@ -975,6 +978,7 @@ func TestIndexFollowsImports(t *testing.T) {
 		"order/order.go#Order":        {"order/same.go": 1, "cmd/main.go": 2, "dot/main.go": 1},
 		"order/order.go#helper":       {"order/export_test.go": 1},
 		"order/export_test.go#Helper": {"order/outside_test.go": 1},
+		"py/src/ring/coin.py#Coin":    {"py/src/ring/purse.py": 1},
 		"py/src/shop/order.py#Order":  {"py/src/shop/near.py": 1, "py/tests/test_order.py": 1, "py/tests/test_shop.py": 2, "py/tests/test_star.py": 1},
 	} {
 		if len(index.Find(ref)) != 1 {
@@ -1029,7 +1033,7 @@ func TestDraftProposesARuleForEachTestAndATermThatATestAndOtherCodeUse(t *testin
 		"src/shop.test.ts":                     {Data: []byte("it('is in another folder', () => {})\n")},
 		"src/orderLine/line.test.ts":           {Data: []byte("import { OrderLine } from './line'\ndescribe('OrderLine', () => {\n  it('keeps its price', () => { new OrderLine(new FakeLine()) })\n  it('should return correct price', () => {})\n  it('should return correct count', () => {})\n  it('should return correct tax and more', () => {})\n  it('should return correct', () => {})\n  it.each([1, 2])(`refuses a count of\n    zero`, () => {})\n})\ntest.skip('stands alone', () => {})\n")},
 		"src/orderLine/line_test.go":           {Data: []byte("package line\n\nfunc TestLineKeepsItsOrder(t *testing.T) {}\n\nfunc helper() {}\n")},
-		"src/orderLine/test_line.py":           {Data: []byte("def test_line_has_a_price():\n    pass\n")},
+		"src/orderLine/test_line.py":           {Data: []byte("def test_line_has_a_price():\n    pass\n\nclass TestLineTax:\n    def test_rounds_to_2_digits(self):\n        pass\n")},
 		"src/orderLine/node_modules/x.test.ts": {Data: []byte("it('is not ours', () => {})\n")},
 	}
 	got, err := Draft(Norm{}, project, "src/orderLine")
@@ -1056,13 +1060,14 @@ rules:
   OL-6: "Line Keeps Its Order" # line 3
   # src/orderLine/test_line.py
   OL-7: "line has a price" # line 1
+  OL-8: "Line Tax: rounds to 2 digits" # line 5
 `
 	if got != want {
 		t.Errorf("got:\n%s\nwant:\n%s", got, want)
 	}
 
 	var norm Norm
-	if err := yaml.Unmarshal([]byte(got), &norm); err != nil || len(norm.Rules) != 7 || len(norm.Terms) != 1 {
+	if err := yaml.Unmarshal([]byte(got), &norm); err != nil || len(norm.Rules) != 8 || len(norm.Terms) != 1 {
 		t.Errorf("the draft is no topic: %v, %d rules, %d terms", err, len(norm.Rules), len(norm.Terms))
 	}
 
@@ -1080,15 +1085,41 @@ rules:
 
 func TestTagPutsTheIDOfARuleIntoTheNamesOfTests(t *testing.T) {
 	norm := strings.Replace(good, "tests: [", "tests: [{ files: \"src/**/*.test.ts\" }, ", 1) + "  ORD-2: Orders close.\n  ORD-21: Orders open.\n"
-	test := "describe('Order', () => {\n  it('closes', () => {})\n  it(`opens\n    late [ORD-21]`, () => {})\n  it.each([1])(\"waits [ORD-2]\", () => {})\n})\n"
-	root := project(t, norm, goodDoc, goodTest, goodCode.with("src/a.test.ts", test).with("src/b_test.go", "package b\n\nfunc TestB(t *testing.T) {}\n"))
+	test := "describe('Order', () => {\n  it('closes', () => {})\n  it(`opens\n    late [ORD-21]`, () => {})\n  it.each([1])(\"waits [ORD-2]\", () => {})\n  it(name, () => {})\n})\n"
+	root := project(t, norm, goodDoc, goodTest, goodCode.with("src/a.test.ts", test).
+		with("src/b_test.go", "package b\n\nfunc TestB(t *testing.T) {}\n").
+		with("src/test_c.py", "class TestC:\n    def test_c(self):  # slow\n        pass\n\n    def test_d(self):\n        pass\n"))
 	out, err := runIn(root, "tag", "ORD-2", "src/a.test.ts:2", "src/a.test.ts:3", "./src/a.test.ts:5", "src/a.test.ts:2")
-	if err != nil || out != "2 test names got ORD-2\n" {
+	if err != nil || out != "ORD-2 is new in the names of 2 tests\n" {
 		t.Fatalf("err %v, out %s", err, out)
 	}
-	want := "describe('Order', () => {\n  it('closes [ORD-2]', () => {})\n  it(`opens\n    late [ORD-21] [ORD-2]`, () => {})\n  it.each([1])(\"waits [ORD-2]\", () => {})\n})\n"
+	want := "describe('Order', () => {\n  it('closes [ORD-2]', () => {})\n  it(`opens\n    late [ORD-21] [ORD-2]`, () => {})\n  it.each([1])(\"waits [ORD-2]\", () => {})\n  it(name, () => {})\n})\n"
 	if got, _ := os.ReadFile(filepath.Join(root, "src/a.test.ts")); string(got) != want {
 		t.Errorf("got:\n%s", got)
+	}
+	// The name of a Go or Python test is the name of a function: the ID goes into a comment after it.
+	for range 2 {
+		if _, err := runIn(root, "tag", "ORD-2", "src/b_test.go:3", "src/test_c.py:2", "src/test_c.py:5"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for file, want := range map[string]string{
+		"src/b_test.go": "package b\n\nfunc TestB(t *testing.T) {} // [ORD-2]\n",
+		"src/test_c.py": "class TestC:\n    def test_c(self):  # slow [ORD-2]\n        pass\n\n    def test_d(self):  # [ORD-2]\n        pass\n",
+	} {
+		if got, _ := os.ReadFile(filepath.Join(root, file)); string(got) != want {
+			t.Errorf("%s: got:\n%s", file, got)
+		}
+	}
+	// A norm that has only its settings does not stop the draft.
+	if err := os.WriteFile(filepath.Join(root, "bare.yaml"), []byte("docs: [\"docs/*.md\"]\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if out, err := runIn(root, "draft", "-norm", filepath.Join(root, "bare.yaml"), "src"); err != nil || !strings.Contains(out, "b_test.go") {
+		t.Errorf("draft with a norm without terms: %v\n%s", err, out)
+	}
+	if out, err := runIn(root, "draft", "src"); err != nil || strings.Contains(out, "b_test.go") || strings.Contains(out, "test_c.py") {
+		t.Errorf("the draft has the tests that name a rule: %v\n%s", err, out)
 	}
 	if out, err := runIn(root, "check"); err != nil {
 		t.Errorf("check after tag: %v\n%s", err, out)
@@ -1096,7 +1127,7 @@ func TestTagPutsTheIDOfARuleIntoTheNamesOfTests(t *testing.T) {
 	for _, c := range [][]string{
 		{"ORD-9", "src/a.test.ts:2", "unknown rule ORD-9"},
 		{"ORD-2", "src/a.test.ts:1", "no test starts on this line"},
-		{"ORD-2", "src/b_test.go:3", "write the ID yourself"},
+		{"ORD-2", "src/a.test.ts:6", "no test starts on this line"},
 		{"ORD-2", "src/a.test.ts", "want a test file and a line"},
 	} {
 		if _, err := runIn(root, "tag", c[0], c[1]); err == nil || !strings.Contains(err.Error(), c[2]) {

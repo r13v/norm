@@ -14,6 +14,9 @@ import (
 	"github.com/goccy/go-yaml/parser"
 )
 
+// errNoTerms is the problem of a norm that has only its settings.
+var errNoTerms = errors.New("no terms")
+
 // Norm is the whole model of one project: what exists and what must hold.
 type Norm struct {
 	// Include lists globs of topics, from the folder of the norm file.
@@ -117,7 +120,7 @@ func Load(root, path string) (Norm, error) {
 	dir := filepath.Dir(path)
 	files, err := expand(os.DirFS(dir), "include", norm.Include)
 	if err != nil {
-		return Norm{}, fmt.Errorf("%s: %w", path, err)
+		return Norm{}, fmt.Errorf("%s: %w: write the topic, or add the line after it", path, err)
 	}
 	topics, terms, rules := merged[Topic]{}, merged[Term]{}, merged[Rule]{}
 	if err := errors.Join(terms.add(path, norm.Terms), rules.add(path, norm.Rules)); err != nil {
@@ -151,7 +154,7 @@ func Load(root, path string) (Norm, error) {
 	norm.Terms, norm.Rules = terms.values(), rules.values()
 
 	if len(norm.Terms) == 0 {
-		return Norm{}, fmt.Errorf("%s: no terms", path)
+		return Norm{}, fmt.Errorf("%s: %w", path, errNoTerms)
 	}
 	for term := range norm.Terms {
 		// The name of the main file is fixed, so there the term wins.

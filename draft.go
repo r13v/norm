@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"cmp"
 	"fmt"
 	"io/fs"
@@ -28,11 +29,15 @@ var (
 type title struct {
 	group, text string
 	line        int
-	// end is the place in the file where the name ends, or 0 when the name is no text.
+	// end is the place in the file where the name ends.
 	end int
 	// last is the line where the name ends. off marks a test that does not run.
 	last int
 	off  bool
+	// comment starts a comment in a language where the name of a test is the name of a function.
+	// There the ID of a rule stands in a comment at the end of the line of the name: note is that
+	// line, and end is its end.
+	comment, note string
 }
 
 // sameStart is how many tests of a group must start with the same words to become one rule.
@@ -106,7 +111,7 @@ func Draft(norm Norm, project fs.FS, dir string) (string, error) {
 		if err != nil {
 			return "", err
 		}
-		titles = slices.DeleteFunc(titles, func(t title) bool { return !t.off && len(ids.at(t.full(t.text))) > 0 })
+		titles = slices.DeleteFunc(titles, func(t title) bool { return !t.off && len(ids.at(t.full(t.text)+" "+t.note)) > 0 })
 		if len(titles) > 0 {
 			fmt.Fprintf(&rules, "  # %s\n", file)
 		}
@@ -287,17 +292,31 @@ func (r *reader) titles(n *sitter.Node, group string, off bool, into *[]title) {
 			words := strings.Join(strings.Fields(strings.Trim(r.textOf(first), "'\"`")), " ")
 			insideOff = off || offCall.MatchString(name)
 			if !strings.Contains(name, "describe") {
-				*into = append(*into, title{group, words, line(first.StartPoint()), int(first.EndByte()) - 1, line(first.EndPoint()), insideOff})
+				*into = append(*into, title{group: group, text: words, line: line(first.StartPoint()), end: int(first.EndByte()) - 1, last: line(first.EndPoint()), off: insideOff})
 				continue
 			}
 			inside = title{group: group}.full(words)
+		case "class_definition":
+			// A Python class of tests is a group: "TestClosing" gives "Closing".
+			if after, ok := strings.CutPrefix(r.textOf(r.field(child, "name")), "Test"); ok && after != "" {
+				inside = title{group: group}.full(splitName(after))
+			}
 		case "function_declaration", "function_definition":
 			name := r.field(child, "name")
 			words := r.textOf(name)
+			start := 1 + bytes.LastIndexByte(r.text[:name.StartByte()], '\n')
+			end := len(r.text)
+			if n := bytes.IndexByte(r.text[start:], '\n'); n >= 0 {
+				end = start + n
+			}
+			end = start + len(bytes.TrimRight(r.text[start:end], " \t\r"))
+			t := title{group: group, line: line(name.StartPoint()), end: end, note: string(r.text[start:end])}
 			if after, ok := strings.CutPrefix(words, "Test"); ok && path.Ext(r.file) == ".go" {
-				*into = append(*into, title{text: splitName(after), line: line(name.StartPoint())})
+				t.text, t.comment = splitName(after), "//"
+				*into = append(*into, t)
 			} else if after, ok := strings.CutPrefix(words, "test_"); ok && path.Ext(r.file) == ".py" {
-				*into = append(*into, title{text: splitName(after), line: line(name.StartPoint())})
+				t.text, t.comment = splitName(after), "#"
+				*into = append(*into, t)
 			}
 			continue
 		}
@@ -339,12 +358,21 @@ func Tag(norm Norm, root, id string, places []string) (int, error) {
 			switch {
 			case at < 0:
 				return changed, fmt.Errorf("%s:%d: no test starts on this line", file, n)
-			case titles[at].end == 0:
-				return changed, fmt.Errorf("%s:%d: the name of this test is no text, write the ID yourself", file, n)
-			case slices.ContainsFunc(ids.at(titles[at].text), func(at2 []int) bool { return titles[at].text[at2[0]:at2[1]] == id }):
+			}
+			t := titles[at]
+			named := t.text + " " + t.note
+			if slices.ContainsFunc(ids.at(named), func(at2 []int) bool { return named[at2[0]:at2[1]] == id }) {
 				continue
 			}
-			text = slices.Concat(text[:titles[at].end], []byte(" ["+id+"]"), text[titles[at].end:])
+			mark := " [" + id + "]"
+			if t.comment != "" && !strings.Contains(t.note, t.comment) {
+				mark = " " + t.comment + mark
+				// Python style wants two spaces before a comment.
+				if t.comment == "#" {
+					mark = " " + mark
+				}
+			}
+			text = slices.Concat(text[:t.end], []byte(mark), text[t.end:])
 			changed++
 		}
 		if err := os.WriteFile(filepath.Join(root, file), text, 0o644); err != nil {

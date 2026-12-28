@@ -192,6 +192,8 @@ type place struct{ file, name string }
 func (x *Index) uses(places []place) map[string]int {
 	uses := map[string]int{}
 	seen := map[place]bool{}
+	// whole keeps the names that a file has through an import of a whole module, as "shop.Order".
+	whole := map[place]bool{}
 	for len(places) > 0 {
 		p := places[0]
 		places = places[1:]
@@ -210,7 +212,8 @@ func (x *Index) uses(places []place) map[string]int {
 		}
 		for _, i := range x.importers[p.file] {
 			local, ok := i.localName(p.name)
-			if !ok {
+			// Modules that import each other whole would give "a.b.a.b.Order" without an end.
+			if !ok || i.name == "" && whole[p] {
 				continue
 			}
 			if !i.again {
@@ -218,6 +221,7 @@ func (x *Index) uses(places []place) map[string]int {
 			}
 			if path.Ext(i.file) != ".go" {
 				places = append(places, place{i.file, local})
+				whole[place{i.file, local}] = i.name == "" || whole[p]
 			}
 		}
 	}
