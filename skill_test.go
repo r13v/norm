@@ -58,6 +58,22 @@ func TestTheExamplesOfTheDocumentsWork(t *testing.T) {
 	}
 }
 
+func TestTheExampleOfAModelBreaksAsWritten(t *testing.T) {
+	data, err := os.ReadFile("skill/references/norm-yaml.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	example := regexp.MustCompile("(?s)```tla\n(.*?)```.*?```cfg\n(.*?)```.*?\n(    rule JOB-1 breaks.*?)\n\n").FindStringSubmatch(string(data))
+	if example == nil {
+		t.Fatal("no example of a model")
+	}
+	out, err := runIn(modelProject(t, example[1], example[2]), "check")
+	want := strings.ReplaceAll(strings.TrimPrefix(example[3], "    "), "\n    ", "\n") + "\n1 problems\n"
+	if err != errProblems || out != want {
+		t.Errorf("err %v, got:\n%s\nwant:\n%s", err, out, want)
+	}
+}
+
 func TestTheSkillNamesEachReference(t *testing.T) {
 	var guide bytes.Buffer
 	if err := run([]string{"skill"}, &guide); err != nil {
