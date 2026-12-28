@@ -162,7 +162,7 @@ func splitName(name string) string {
 		if i < len(runes) && !wordStarts(runes, i) {
 			continue
 		}
-		if word := strings.TrimFunc(string(runes[start:i]), func(r rune) bool { return !unicode.IsLetter(r) }); word != "" {
+		if word := strings.TrimFunc(string(runes[start:i]), func(r rune) bool { return !unicode.IsLetter(r) && !unicode.IsDigit(r) }); word != "" {
 			words = append(words, word)
 		}
 		start = i

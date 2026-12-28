@@ -296,6 +296,11 @@ func (r *reader) titles(n *sitter.Node, group string, off bool, into *[]title) {
 				continue
 			}
 			inside = title{group: group}.full(words)
+		case "class_definition":
+			// A Python class of tests is a group: "TestClosing" gives "Closing".
+			if after, ok := strings.CutPrefix(r.textOf(r.field(child, "name")), "Test"); ok && after != "" {
+				inside = title{group: group}.full(splitName(after))
+			}
 		case "function_declaration", "function_definition":
 			name := r.field(child, "name")
 			words := r.textOf(name)
@@ -305,7 +310,7 @@ func (r *reader) titles(n *sitter.Node, group string, off bool, into *[]title) {
 				end = start + n
 			}
 			end = start + len(bytes.TrimRight(r.text[start:end], " \t\r"))
-			t := title{line: line(name.StartPoint()), end: end, note: string(r.text[start:end])}
+			t := title{group: group, line: line(name.StartPoint()), end: end, note: string(r.text[start:end])}
 			if after, ok := strings.CutPrefix(words, "Test"); ok && path.Ext(r.file) == ".go" {
 				t.text, t.comment = splitName(after), "//"
 				*into = append(*into, t)

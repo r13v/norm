@@ -45,7 +45,7 @@ More:
   norm skill references/norm-yaml.md
                                    All fields of norm.yaml, and what check reports
 
-Flags of check, context, transitions, chart, draft and tag, before the name:
+Flags of check, context, transitions, chart, draft and tag, after the command: norm draft -root DIR src/orders
   -root DIR                        The project, default "."
   -norm FILE                       Its norm, default ROOT/norm.yaml
 
@@ -99,9 +99,9 @@ func run(args []string, out io.Writer) error {
 		fmt.Fprint(out, text)
 		return err
 	case args[0] == "draft" && flags.NArg() == 1:
-		// A project without a norm gets a draft of everything.
+		// A project without a norm, or with a norm that has no terms yet, gets a draft of everything.
 		norm, err := Load(*root, *path)
-		if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		if err != nil && !errors.Is(err, fs.ErrNotExist) && !errors.Is(err, errNoTerms) {
 			return err
 		}
 		text, err := Draft(norm, os.DirFS(*root), filepath.ToSlash(flags.Arg(0)))
@@ -113,8 +113,11 @@ func run(args []string, out io.Writer) error {
 			return err
 		}
 		changed, err := Tag(norm, *root, flags.Arg(0), flags.Args()[1:])
-		fmt.Fprintf(out, "%d test names got %s\n", changed, flags.Arg(0))
-		return err
+		if err != nil {
+			return err
+		}
+		fmt.Fprintf(out, "%s is new in the names of %d tests\n", flags.Arg(0), changed)
+		return nil
 	case args[0] == "context":
 		return printContext(*root, *path, flags.Args(), out)
 	case args[0] == "transitions" && flags.NArg() == 1:
