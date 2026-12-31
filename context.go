@@ -425,3 +425,17 @@ func lifecycleText(l Lifecycle) string {
 	}
 	return b.String()
 }
+
+// rulesUnder gives the rules whose ID begins with a name: the parts of "ORD-2", or all rules of
+// "ORD". The letters alone must be capital: "ord" is a word to search for.
+func (n Norm) rulesUnder(name string) []string {
+	start := strings.ToUpper(name) + "."
+	if !ruleID.MatchString(strings.ToUpper(name)) {
+		if !ruleID.MatchString(name + "-1") {
+			return nil
+		}
+		start = name + "-"
+	}
+
+	return slices.DeleteFunc(sortedIDs(n.Rules), func(id string) bool { return !strings.HasPrefix(id, start) })
+}

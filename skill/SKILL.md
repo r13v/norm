@@ -13,7 +13,7 @@ The norm is `norm.yaml` and the files that it includes. It contains the terms, r
 2. Run `norm context`. It prints the topics and their terms.
 3. For each topic or term of the task, run `norm context <name>`, for example `norm context orders` or `norm context "Order line"`. A new file has no tests, so step 1 finds no rules for it.
 4. To find a rule about something else, run `norm context <word>`, for example `norm context refund`. If the word is not a name, the output gives the terms and rules that contain it. A synonym is not found: try the words of the project.
-5. If a rule ends in `…` or you see only its ID, run `norm context <ID>`. It prints the full rule, its terms and the tests that name it.
+5. If a rule ends in `…` or you see only its ID, run `norm context <ID>`. It prints the full rule, its terms and the tests that name it. The start of an ID also works: `norm context ORD-2` prints `ORD-2.1` and `ORD-2.2`, and `norm context ORD` prints all rules of `ORD`.
 
 One command can have several names: `norm context ORD-1 ORD-2 "Order line"`.
 

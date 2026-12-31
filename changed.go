@@ -23,10 +23,15 @@ func (c changedLines) has(file string, first, last int) bool {
 }
 
 // linesChangedSince asks Git for the lines that differ from the point where the branch left rev,
-// uncommitted ones and new files included.
+// uncommitted ones and new files included. When there are several such points, as for a car of a
+// merge train, Git names one of them: `git diff --merge-base` refuses to.
 func linesChangedSince(root, rev string) (changedLines, error) {
-	diff, err := git(root, "diff", "--merge-base", "--relative", "--unified=0", "--no-color", "--no-ext-diff",
-		"--src-prefix=a/", "--dst-prefix=b/", rev, "--")
+	base, err := git(root, "merge-base", "HEAD", rev)
+	if err != nil {
+		return nil, err
+	}
+	diff, err := git(root, "diff", "--relative", "--unified=0", "--no-color", "--no-ext-diff",
+		"--src-prefix=a/", "--dst-prefix=b/", strings.TrimSpace(base), "--")
 	if err != nil {
 		return nil, err
 	}
