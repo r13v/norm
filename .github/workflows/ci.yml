@@ -1,9 +1,9 @@
-# Tests every push. A tag such as v0.1.0 also makes a release with the binaries.
+# Tests every push. A `fix` or `feat` commit on main also makes a release with the binaries:
+# `fix` gives the next patch version, `feat` the next minor version.
 name: ci
 on:
   push:
     branches: [main]
-    tags: ["v*"]
   pull_request:
 
 permissions:
@@ -15,15 +15,34 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with:
-          fetch-depth: 0 # goreleaser needs the tags
+          fetch-depth: 0 # the release step needs the tags
       - uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
       - run: test -z "$(gofmt -l .)"
       - run: go vet ./...
       - run: go test ./...
+      # A tag that GITHUB_TOKEN pushes starts no workflow, so the release is made in this job.
+      # A second run of the job finds the tag on the commit and does not make another one.
+      - name: Tag the release
+        id: tag
+        if: github.event_name == 'push'
+        run: |
+          tag=$(git tag --points-at HEAD 'v*')
+          if [ -z "$tag" ]; then
+            last=$(git describe --tags --abbrev=0 --match 'v*')
+            IFS=. read -r major minor patch <<< "${last#v}"
+            case "$(git log -1 --format=%s)" in
+              feat*) tag="v$major.$((minor + 1)).0" ;;
+              fix*) tag="v$major.$minor.$((patch + 1))" ;;
+              *) exit 0 ;;
+            esac
+            git tag "$tag"
+            git push origin "$tag"
+          fi
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
       - uses: goreleaser/goreleaser-action@v7
-        if: github.ref_type == 'tag'
+        if: steps.tag.outputs.tag
         with:
           args: release --clean
         env:
