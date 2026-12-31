@@ -43,6 +43,7 @@ Before you edit the norm, run `norm skill references/norm-yaml.md`. It describes
 - **Term**: add a word that has a special meaning in the project. In `is`, write what the thing is, in one or two sentences. Do not describe the code.
 - **Rule**: write one statement that must always be true and that a test can prove. Include the exception or the edge case. Do not describe the implementation.
 - **`banned`**: add a word that is wrong everywhere in the project. If the word is correct for another thing, add it to `avoid`.
+- **`except`**: add an exception when a banned word is correct in some files or inside a phrase with another meaning, for example "in this case" for the banned word "case". Write the reason in `because`. Do not change correct text to remove the word.
 - **Lifecycle**: add one only when several events change the same state.
 - **Model**: write a TLA+ model for a rule that the order of events of several workers, retries or timeouts can break. `norm check` tries every order. The section "Models" of the reference has an example.
 - **ID**: do not use the ID of a deleted rule again. Old tests and documents can still name it.
