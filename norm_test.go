@@ -1180,3 +1180,43 @@ rules:
 		t.Errorf("err %v, got:\n%s", err, got)
 	}
 }
+
+// A car of a merge train and a later main have several merge bases.
+func TestCheckSinceWorksWithSeveralMergeBases(t *testing.T) {
+	root := project(t, good, goodDoc+"An old case.\n", goodTest, goodCode)
+	gitIn(t, root, "init", "-q", "-b", "main")
+	gitIn(t, root, "add", ".")
+	gitIn(t, root, "commit", "-qm", "old")
+	for _, branch := range []string{"x", "y"} {
+		gitIn(t, root, "switch", "-qc", branch, "main")
+		write(t, root, "docs/"+branch+".md", "Text.\n")
+		gitIn(t, root, "add", ".")
+		gitIn(t, root, "commit", "-qm", branch)
+		gitIn(t, root, "tag", "first-"+branch)
+	}
+	gitIn(t, root, "merge", "-qm", "x into y", "first-x")
+	gitIn(t, root, "switch", "-q", "x")
+	gitIn(t, root, "merge", "-qm", "y into x", "first-y")
+	write(t, root, "docs/x.md", "Text.\nA new case.\n")
+
+	out, err := runIn(root, "check", "-since", "y")
+	if want := "docs/x.md:2: \"case\" is banned, use \"Order\"\n1 problems\n"; !errors.Is(err, errProblems) || out != want {
+		t.Fatalf("err %v, out:\n%s", err, out)
+	}
+}
+
+func TestContextOfAPartOfAnIDGivesTheRulesUnderIt(t *testing.T) {
+	norm := strings.Replace(good, "rules:\n", "rules:\n  PAY-2.1: { text: A refund has a reason., untested: Later. }\n  PAY-2.2: { text: A refund has an author., untested: Later. }\n  PAY-20: { text: Text., untested: Later. }\n", 1)
+	for name, want := range map[string]string{
+		"pay-2": "# PAY-2\n\nNo rule has this ID. These rules begin with it.\n\n- PAY-2.1. A refund has a reason. (untested: Later.)\n- PAY-2.2. A refund has an author. (untested: Later.)\n",
+		"PAY":   "# PAY\n\nNo rule has this ID. These rules begin with it.\n\n- PAY-2.1. A refund has a reason. (untested: Later.)\n- PAY-2.2. A refund has an author. (untested: Later.)\n- PAY-20. Text. (untested: Later.)\n",
+	} {
+		if out, err := runNorm(t, norm, goodDoc, goodTest, "context", name); err != nil || out != want {
+			t.Errorf("%s: err %v, out:\n%s", name, err, out)
+		}
+	}
+	// A word in small letters is a word to search for, not the letters of an ID.
+	if out, err := runNorm(t, norm, goodDoc, goodTest, "context", "pay"); err == nil {
+		t.Errorf("out:\n%s", out)
+	}
+}

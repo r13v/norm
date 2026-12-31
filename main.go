@@ -230,6 +230,10 @@ func printOne(norm Norm, project fs.FS, name string, out io.Writer) error {
 			fmt.Fprint(out, TopicContext(norm, topic))
 			return nil
 		}
+		if under := norm.rulesUnder(name); len(under) > 0 {
+			fmt.Fprintf(out, "# %s\n\nNo rule has this ID. These rules begin with it.\n\n%s", strings.ToUpper(name), ruleList(norm, under))
+			return nil
+		}
 		place := filepath.ToSlash(filepath.Clean(name))
 		if _, missing := fs.Stat(project, place); missing != nil {
 			if found := Search(norm, name); found != "" && !errors.Is(err, errBanned) {
