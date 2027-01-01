@@ -11,6 +11,7 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
+	"runtime/debug"
 	"slices"
 	"strings"
 )
@@ -45,6 +46,7 @@ More:
   norm skill                       The guide for agents: how to use, write and start a norm
   norm skill references/norm-yaml.md
                                    All fields of norm.yaml, and what check reports
+  norm version                     The version of this norm
 
 Flags of check, context, transitions, chart, draft and tag, after the command: norm draft -root DIR src/orders
   -root DIR                        The project, default "."
@@ -53,6 +55,9 @@ Flags of check, context, transitions, chart, draft and tag, after the command: n
 Exit code: 0 clean, 1 check found problems, 2 the command could not run.
 No norm.yaml yet? "norm skill" has a section "Starting a norm".
 `
+
+// version is set by the build of a release. A build by "go install" takes it from the module.
+var version string
 
 var errUsage = errors.New("wrong command, run `norm` for the usage")
 
@@ -72,6 +77,15 @@ func main() {
 func run(args []string, out io.Writer) error {
 	if len(args) == 0 || slices.Contains([]string{"help", "-h", "-help", "--help"}, args[0]) {
 		fmt.Fprint(out, usage)
+		return nil
+	}
+
+	if args[0] == "version" || args[0] == "--version" {
+		if version == "" {
+			build, _ := debug.ReadBuildInfo()
+			version = strings.TrimPrefix(build.Main.Version, "v")
+		}
+		fmt.Fprintln(out, version)
 		return nil
 	}
 
